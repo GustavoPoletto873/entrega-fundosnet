@@ -37,7 +37,9 @@ import {
 import { cn } from "@/lib/utils"
 import type { AdmPainel, Painel, PastaInfo, TipoExecucao } from "@/lib/servico"
 import { ExecutarDialog, type AlvoExecucao } from "./executar-dialog"
-import { useDadosAoVivo } from "./use-dados"
+import { usePainel } from "./nuvem/use-painel"
+import { CartaoDrive, PilulaDrive } from "./nuvem/cartao-drive"
+import { TIPOS_NUVEM, iniciarExecucaoNuvem } from "./nuvem/runner"
 import { StatusJobBadge } from "./status-badge"
 import { TIPO_ROTULO, dataCurtaFnet, formatarQuando, haQuanto, resumoContagem, rotuloModo } from "./rotulos"
 import { etapasDe, grupoDe, indicadores, jobRodando, proximaAcao, type Etapa, type EstadoEtapa } from "./etapas"
@@ -47,11 +49,16 @@ import { etapasDe, grupoDe, indicadores, jobRodando, proximaAcao, type Etapa, ty
 export function PainelCliente() {
   const router = useRouter()
   const [alvo, setAlvo] = React.useState<AlvoExecucao | null>(null)
-  // sempre ao vivo: 10 s normalmente, 4 s com execução rodando (o servidor responde do cache e confere em segundo plano)
-  const { dados: painel, erro, carregando, recarregar } = useDadosAoVivo<Painel>("/api/painel", (p) => (p?.emAndamento.length ? 4000 : 10_000))
+  // sempre ao vivo (o servidor responde do cache e confere em segundo plano); publicado, o navegador lê o Drive
+  const { dados: painel, erro, carregando, recarregar, drive } = usePainel()
 
   async function simular(adm: AdmPainel, tipo: TipoExecucao) {
     try {
+      if (painel?.nuvem) {
+        if (!(TIPOS_NUVEM as readonly string[]).includes(tipo)) throw new Error(`${TIPO_ROTULO[tipo]} ainda só roda no app do computador`)
+        router.push(`/execucoes/${iniciarExecucaoNuvem({ tipo: tipo as (typeof TIPOS_NUVEM)[number], adm: adm.id, modo: "simular" })}`)
+        return
+      }
       const r = await fetch("/api/execucoes", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -96,14 +103,13 @@ export function PainelCliente() {
             </Button>
           </div>
         </div>
-        {painel && <Conexoes painel={painel} />}
+        {painel && <Conexoes painel={painel} drive={painel.nuvem ? <PilulaDrive estado={drive} raiz={painel.trimestre.pastaBase} onMudou={() => recarregar()} /> : null} />}
       </header>
 
       {erro && <Aviso tom="erro">Não foi possível carregar o painel: {erro}</Aviso>}
-      {painel?.nuvem && (
-        <Aviso tom="info">
-          Versão publicada: o Drive e as execuções ainda ficam no app do computador. Aqui aparece só a situação dos quadros do Monday.
-        </Aviso>
+      {painel?.nuvem && drive.tipo !== "conectado" && <CartaoDrive estado={drive} raiz={painel.trimestre.pastaBase} onConectou={() => recarregar()} />}
+      {painel?.nuvem && drive.tipo === "conectado" && !painel.trimestre.baseExiste && (
+        <Aviso tom="aviso">A pasta conectada não parece ser a do trimestre ({painel.trimestre.rotulo}). Troque a pasta no indicador “Drive” acima.</Aviso>
       )}
       {painel && !painel.nuvem && !painel.trimestre.baseExiste && (
         <Aviso tom="aviso">
@@ -175,7 +181,7 @@ export function PainelCliente() {
 
 /* ── topo ──────────────────────────────────────────────────────────── */
 
-function Conexoes({ painel }: { painel: Painel }) {
+function Conexoes({ painel, drive }: { painel: Painel; drive: React.ReactNode }) {
   const fnet = painel.administradoras.filter((a) => a.credencial !== null)
   const credOk = fnet.filter((a) => a.credencial).length
   const ext = painel.administradoras.filter((a) => a.monday)
@@ -189,6 +195,7 @@ function Conexoes({ painel }: { painel: Painel }) {
   ]
   return (
     <ul className="flex flex-wrap gap-2" aria-label="Conexões">
+      {drive}
       {pilulas.map((p) => (
         <li key={p.nome} className="flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-xs">
           {p.ok ? <CheckIcon className="size-3.5 text-ok" aria-hidden /> : <TriangleAlertIcon className="size-3.5 text-aviso" aria-hidden />}
@@ -263,7 +270,7 @@ function LinhaAdm({
         </div>
         <div className="flex items-center gap-1.5">
           <BotaoAcao acao={acao} onExecutar={onExecutar} onPendencias={() => setAberto(true)} />
-          <MenuAcoes adm={adm} onSimular={onSimular} onExecutar={onExecutar} />
+          <MenuAcoes adm={adm} nuvem={painel.nuvem} onSimular={onSimular} onExecutar={onExecutar} />
           <Button
             variant="ghost"
             size="icon"
@@ -401,8 +408,20 @@ function BotaoAcao({
   }
 }
 
-function MenuAcoes({ adm, onSimular, onExecutar }: { adm: AdmPainel; onSimular: (t: TipoExecucao) => void; onExecutar: (t: TipoExecucao, modoInicial?: string) => void }) {
+function MenuAcoes({
+  adm,
+  nuvem,
+  onSimular,
+  onExecutar,
+}: {
+  adm: AdmPainel
+  nuvem: boolean
+  onSimular: (t: TipoExecucao) => void
+  onExecutar: (t: TipoExecucao, modoInicial?: string) => void
+}) {
   const travado = (t: TipoExecucao) => t === "pacote" && !adm.pacote?.liberado
+  // publicado: e-mail e Monday por fundo ainda só no app do computador
+  const soNoComputador = (t: TipoExecucao) => nuvem && !(TIPOS_NUVEM as readonly string[]).includes(t)
   return (
     <DropdownMenu>
       <DropdownMenuTrigger render={<Button variant="ghost" size="icon" title="Mais ações" />}>
@@ -415,11 +434,17 @@ function MenuAcoes({ adm, onSimular, onExecutar }: { adm: AdmPainel; onSimular: 
             {i > 0 && <DropdownMenuSeparator />}
             <DropdownMenuGroup>
               <DropdownMenuLabel>{TIPO_ROTULO[t]}</DropdownMenuLabel>
-              <DropdownMenuItem onClick={() => onSimular(t)}>Simular (não entrega nada)</DropdownMenuItem>
-              {t === "fundosnet" && <DropdownMenuItem onClick={() => onExecutar(t, "organizar")}>Organizar entregues e protocolos</DropdownMenuItem>}
-              <DropdownMenuItem onClick={() => onExecutar(t)} disabled={travado(t)}>
-                {travado(t) ? "Gerar pacote (bloqueado)" : "Executar…"}
-              </DropdownMenuItem>
+              {soNoComputador(t) ? (
+                <DropdownMenuItem disabled>Só no app do computador, por enquanto</DropdownMenuItem>
+              ) : (
+                <>
+                  <DropdownMenuItem onClick={() => onSimular(t)}>Simular (não entrega nada)</DropdownMenuItem>
+                  {t === "fundosnet" && <DropdownMenuItem onClick={() => onExecutar(t, "organizar")}>Organizar entregues e protocolos</DropdownMenuItem>}
+                  <DropdownMenuItem onClick={() => onExecutar(t)} disabled={travado(t)}>
+                    {travado(t) ? "Gerar pacote (bloqueado)" : "Executar…"}
+                  </DropdownMenuItem>
+                </>
+              )}
             </DropdownMenuGroup>
           </React.Fragment>
         ))}

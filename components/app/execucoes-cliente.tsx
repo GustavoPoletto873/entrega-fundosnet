@@ -1,6 +1,8 @@
 "use client"
 
+import * as React from "react"
 import { useRouter } from "next/navigation"
+import { listaNuvem, ouvirExecucoes, versaoExecucoes } from "./nuvem/runner"
 import { useDadosAoVivo } from "./use-dados"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import type { JobResumo } from "@/lib/jobs"
@@ -10,7 +12,13 @@ import { TIPO_ROTULO, duracao, ehEnvioReal, formatarQuando, resumoContagem, rotu
 
 export function ExecucoesCliente() {
   const router = useRouter()
-  const { dados: lista } = useDadosAoVivo<JobResumo[]>("/api/execucoes", (l) => (l?.some((j) => j.status === "rodando") ? 3000 : null))
+  const { dados: doServidor } = useDadosAoVivo<JobResumo[]>("/api/execucoes", (l) => (l?.some((j) => j.status === "rodando") ? 3000 : null))
+  // app publicado: as execuções rodam (e ficam guardadas) neste navegador
+  const versao = React.useSyncExternalStore(ouvirExecucoes, versaoExecucoes, () => 0)
+  const lista = React.useMemo(
+    () => (doServidor === null ? null : [...listaNuvem(), ...doServidor].sort((a, b) => b.inicio.localeCompare(a.inicio))),
+    [doServidor, versao] // eslint-disable-line react-hooks/exhaustive-deps -- versao: a lista do navegador mudou
+  )
 
   return (
     <div className="grid gap-6">

@@ -12,6 +12,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { cn } from "@/lib/utils"
 import type { AdmPainel, Painel, TipoExecucao } from "@/lib/servico"
 import { TIPO_ROTULO, pdfsPara } from "./rotulos"
+import { TIPOS_NUVEM, iniciarExecucaoNuvem } from "./nuvem/runner"
 
 type Opcao = { valor: string; rotulo: string; real?: boolean }
 
@@ -80,16 +81,37 @@ function Formulario({ alvo, painel, onClose }: { alvo: AlvoExecucao; painel: Pai
   const [filtro, setFiltro] = React.useState("")
   const [visivel, setVisivel] = React.useState(false)
   const [organizar, setOrganizar] = React.useState(false)
-  const [encadear, setEncadear] = React.useState(adm.canais.includes("interno"))
+  // anexar no quadro interno em seguida: marcado por padrão só no envio real (Organizar não deve escrever no Monday sem a pessoa pedir)
+  const [escolhaEncadear, setEncadear] = React.useState<boolean | null>(null)
+  const encadear = escolhaEncadear ?? (modo === "enviar" && adm.canais.includes("interno"))
   const [confirmacao, setConfirmacao] = React.useState("")
   const [enviando, setEnviando] = React.useState(false)
 
+  const nuvem = !!painel?.nuvem
+  const indisponivel = nuvem && !(TIPOS_NUVEM as readonly string[]).includes(tipo)
   const real = MODOS[tipo].find((m) => m.valor === modo)?.real ?? false
-  const podeIr = !enviando && (!real || confirmacao === "ENVIAR")
+  const podeIr = !enviando && !indisponivel && (!real || confirmacao === "ENVIAR")
 
   async function executar() {
     setEnviando(true)
     try {
+      if (nuvem) {
+        // app publicado: o navegador orquestra (lê o Drive, chama o servidor item a item)
+        const id = iniciarExecucaoNuvem({
+          tipo: tipo as (typeof TIPOS_NUVEM)[number],
+          adm: adm.id,
+          modo,
+          limite: limite ? Number(limite) : undefined,
+          filtro: filtro || undefined,
+          organizar: tipo === "fundosnet" && real ? organizar : undefined,
+          encadearMonday: tipo === "fundosnet" && modo !== "simular" ? encadear : undefined,
+          confirmacao: real ? confirmacao : undefined,
+        })
+        toast.success("Execução iniciada — mantenha esta aba aberta até terminar")
+        onClose()
+        router.push(`/execucoes/${id}`)
+        return
+      }
       const r = await fetch("/api/execucoes", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -171,12 +193,26 @@ function Formulario({ alvo, painel, onClose }: { alvo: AlvoExecucao; painel: Pai
           </div>
         </div>
 
+        {indisponivel && (
+          <p className="rounded-lg border border-aviso/30 bg-aviso/5 p-3 text-[13px] leading-relaxed text-aviso">
+            {TIPO_ROTULO[tipo]} ainda só roda no app do computador.
+          </p>
+        )}
+
+        {nuvem && !indisponivel && (
+          <p className="rounded-lg border border-border bg-muted/40 p-3 text-[13px] leading-relaxed text-muted-foreground">
+            A execução roda nesta aba: ela lê os PDFs do Drive deste computador e grava protocolos e pacotes nele. Mantenha a aba aberta até terminar.
+          </p>
+        )}
+
         {tipo === "fundosnet" && (
           <div className="grid gap-3">
-            <label className="flex items-center gap-2.5 text-sm">
-              <Checkbox checked={visivel} onCheckedChange={(v) => setVisivel(!!v)} />
-              Mostrar o navegador durante a execução
-            </label>
+            {!nuvem && (
+              <label className="flex items-center gap-2.5 text-sm">
+                <Checkbox checked={visivel} onCheckedChange={(v) => setVisivel(!!v)} />
+                Mostrar o navegador durante a execução
+              </label>
+            )}
             {real && (
               <label className="flex items-center gap-2.5 text-sm">
                 <Checkbox checked={organizar} onCheckedChange={(v) => setOrganizar(!!v)} />

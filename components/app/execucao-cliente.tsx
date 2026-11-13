@@ -13,6 +13,7 @@ import type { JobResumo, ResultadoItem, StatusItem } from "@/lib/jobs"
 import type { TipoExecucao } from "@/lib/servico"
 import { StatusItemBadge, StatusJobBadge, TomBadge } from "./status-badge"
 import { useDadosAoVivo } from "./use-dados"
+import { cancelarNuvem, ehExecucaoNuvem, execucaoNuvem, ouvirExecucoes, versaoExecucoes } from "./nuvem/runner"
 import { ORDEM_STATUS, STATUS_ITEM, TIPO_ROTULO, TOM_CLASSES, duracao, ehEnvioReal, formatarCnpj, formatarQuando, rotuloModo } from "./rotulos"
 
 type Detalhe = {
@@ -23,16 +24,96 @@ type Detalhe = {
 }
 
 export function ExecucaoCliente({ id }: { id: string }) {
-  const [filtroStatus, setFiltroStatus] = React.useState<StatusItem | null>(null)
-  const [busca, setBusca] = React.useState("")
-  const { dados: d, erro } = useDadosAoVivo<Detalhe>(`/api/execucoes/${encodeURIComponent(id)}`, (x) => (x?.resumo.status === "rodando" ? 1500 : null))
-  const rodando = d?.resumo.status === "rodando"
+  return ehExecucaoNuvem(id) ? <ExecucaoNoNavegador id={id} /> : <ExecucaoNoServidor id={id} />
+}
 
+function ExecucaoNoServidor({ id }: { id: string }) {
+  const { dados, erro } = useDadosAoVivo<Detalhe>(`/api/execucoes/${encodeURIComponent(id)}`, (x) => (x?.resumo.status === "rodando" ? 1500 : null))
   async function cancelar() {
     const r = await fetch(`/api/execucoes/${id}/cancelar`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
     if (r.ok) toast("Cancelamento solicitado — termina após o item atual")
     else toast.error((await r.json()).erro)
   }
+  return (
+    <VisaoExecucao
+      d={dados}
+      erro={erro}
+      onCancelar={cancelar}
+      acoes={
+        <>
+          {dados?.arquivos.semPdf && (
+            <a className={buttonVariants({ variant: "outline", size: "sm" })} href={`/api/execucoes/${id}/csv?arquivo=sem-pdf`}>
+              <DownloadIcon /> Itens sem PDF
+            </a>
+          )}
+          {dados?.arquivos.csv && (
+            <a className={buttonVariants({ variant: "outline", size: "sm" })} href={`/api/execucoes/${id}/csv`}>
+              <DownloadIcon /> Resultado (CSV)
+            </a>
+          )}
+        </>
+      }
+    />
+  )
+}
+
+/** App publicado: a execução roda nesta aba (components/app/nuvem/runner). */
+function ExecucaoNoNavegador({ id }: { id: string }) {
+  React.useSyncExternalStore(ouvirExecucoes, versaoExecucoes, () => 0)
+  const d = execucaoNuvem(id)
+  const rodando = d?.resumo.status === "rodando"
+  return (
+    <VisaoExecucao
+      d={d}
+      erro={d ? null : "Execução não encontrada neste navegador — no app publicado, cada execução fica no navegador que a rodou."}
+      onCancelar={() => {
+        cancelarNuvem(id)
+        toast("Cancelamento solicitado — termina após o item atual")
+      }}
+      aviso={rodando ? "Esta execução roda nesta aba do navegador: mantenha-a aberta até terminar (pode navegar pelo app normalmente)." : undefined}
+      acoes={
+        d && !rodando && d.itens.length > 0 ? (
+          <Button variant="outline" size="sm" onClick={() => baixarCsv(d)}>
+            <DownloadIcon /> Resultado (CSV)
+          </Button>
+        ) : null
+      }
+    />
+  )
+}
+
+function baixarCsv(d: Detalhe) {
+  const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`
+  const linhas = [
+    ["arquivo", "fundo", "cnpj", "status", "detalhe", "protocolo", "destino", "quando"],
+    ...d.itens.map((i) => [i.arquivo, i.fundo, i.cnpj, i.status, i.detalhe, i.protocolo, i.destino, i.quando]),
+  ]
+  // BOM: o Excel abre com acentos certos
+  const csv = "﻿" + linhas.map((l) => l.map(esc).join(";")).join("\r\n")
+  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }))
+  const a = document.createElement("a")
+  a.href = url
+  a.download = `${d.resumo.id}.csv`
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+function VisaoExecucao({
+  d,
+  erro,
+  onCancelar,
+  acoes,
+  aviso,
+}: {
+  d: Detalhe | null
+  erro: string | null
+  onCancelar: () => void
+  acoes: React.ReactNode
+  aviso?: string
+}) {
+  const [filtroStatus, setFiltroStatus] = React.useState<StatusItem | null>(null)
+  const [busca, setBusca] = React.useState("")
+  const rodando = d?.resumo.status === "rodando"
 
   if (erro && !d) return <p className="text-sm text-erro">{erro}</p>
   if (!d) return <div className="h-96 animate-pulse rounded-xl border border-border bg-card" />
@@ -76,23 +157,15 @@ export function ExecucaoCliente({ id }: { id: string }) {
         </div>
         <div className="flex flex-wrap gap-2">
           {rodando && (
-            <Button variant="outline" size="sm" onClick={cancelar}>
+            <Button variant="outline" size="sm" onClick={onCancelar}>
               <SquareIcon /> Cancelar
             </Button>
           )}
-          {d.arquivos.semPdf && (
-            <a className={buttonVariants({ variant: "outline", size: "sm" })} href={`/api/execucoes/${id}/csv?arquivo=sem-pdf`}>
-              <DownloadIcon /> Itens sem PDF
-            </a>
-          )}
-          {d.arquivos.csv && (
-            <a className={buttonVariants({ variant: "outline", size: "sm" })} href={`/api/execucoes/${id}/csv`}>
-              <DownloadIcon /> Resultado (CSV)
-            </a>
-          )}
+          {acoes}
         </div>
       </div>
 
+      {aviso && <div className="rounded-lg border border-info/30 bg-info/5 px-4 py-3 text-sm text-info">{aviso}</div>}
       {resumo.erro && <div className="rounded-lg border border-erro/30 bg-erro/5 px-4 py-3 text-sm text-erro">{resumo.erro}</div>}
 
       <div className="grid gap-2">
