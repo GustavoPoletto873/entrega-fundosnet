@@ -4,6 +4,7 @@ import type { Job, StatusItem } from "./jobs"
 import { MondayClient, acharGrupo, nomesDeArquivos, type ItemBruto } from "./monday"
 import { conferirProtocolos } from "./protocolos"
 import { formatarCnpj, soDigitos } from "./fundosnet/comum"
+import { fecharItemInterno } from "./nuvem/comum"
 
 /**
  * Quadro interno (Lastro 2026): por fundo, anexa o protocolo (coluna "Protocolos") e — se configurada — o relatório,
@@ -62,7 +63,28 @@ export function invalidarStatusInterno() {
   if (gi.__statusInterno) gi.__statusInterno.quando = 0
 }
 
-export async function executarInterno(cfg: Config, adm: AdministradoraCfg, opts: OpcoesInterno, job: Job) {
+/* ── plano (o mesmo para o app no computador e o publicado) ── */
+
+export type TarefaInterno = { coluna: string; origem: string; nome: string; rotulo: "protocolo" | "relatório" }
+
+export type ItemPlanoInterno = {
+  arquivo: string
+  fundo: string
+  cnpj: string | null
+  /** decidido já no plano (sem CNPJ, duplicado, sem item, sem protocolo): nada a anexar */
+  status?: StatusItem
+  detalhe?: string
+  itemId?: string
+  itemNome?: string
+  /** o que anexar (só colunas ainda vazias) */
+  tarefas: TarefaInterno[]
+  /** colunas que já tinham arquivo */
+  jaTinha: string[]
+}
+
+export type PlanoInterno = { quadro: string; grupo: string; boardId: number; itensQuadro: number; itens: ItemPlanoInterno[] }
+
+export async function planejarInterno(cfg: Config, adm: AdministradoraCfg, opts: Omit<OpcoesInterno, "modo">): Promise<PlanoInterno> {
   const int = cfg.monday.interno
   if (!int) throw new Error('Configure "monday.interno" (quadro interno) na config')
   if (!adm.canais.includes("interno")) throw new Error(`${adm.nome} não usa o quadro interno`)
@@ -81,7 +103,6 @@ export async function executarInterno(cfg: Config, adm: AdministradoraCfg, opts:
     if (d.length === 14) porCnpj.set(d, [...(porCnpj.get(d) ?? []), it])
   }
   const cliente = (it: ItemBruto) => (int.colunaCliente ? it.valores[int.colunaCliente]?.text?.trim() : "") ?? ""
-  job.log(`Quadro interno "${board.name}" / ${grupo.title}: ${itens.length} itens — ${adm.nome} (Cliente "${adm.clienteInterno ?? "?"}") — modo ${opts.modo.toUpperCase()}`)
 
   // fonte: publicados (+ protocolo encontrado) para quem entrega na CVM; senão, pastas de origem (só relatório)
   const conf = adm.canais.includes("fundosnet") ? conferirProtocolos(cfg, adm) : null
@@ -91,70 +112,70 @@ export async function executarInterno(cfg: Config, adm: AdministradoraCfg, opts:
     lista = lista.filter((a) => a.nome.toLowerCase().includes(f) || (a.cnpj ?? "").includes(soDigitos(f) || "§"))
   }
   if (opts.limite) lista = lista.slice(0, opts.limite)
-  job.total = lista.length
   const pdfsPorCnpj = new Map<string, ArquivoCvm[]>()
   for (const a of lista) if (a.cnpj) pdfsPorCnpj.set(a.cnpj, [...(pdfsPorCnpj.get(a.cnpj) ?? []), a])
 
-  for (const a of lista) {
-    if (job.cancelado) break
-    const base = { arquivo: a.nome, fundo: a.fundo, cnpj: a.cnpj }
-    if (!a.cnpj) {
-      job.registrar({ ...base, status: "SEM_CNPJ", detalhe: "Nome sem CNPJ — não dá para achar o item" })
-      continue
-    }
+  const plano = lista.map((a): ItemPlanoInterno => {
+    const base = { arquivo: a.nome, fundo: a.fundo, cnpj: a.cnpj, tarefas: [], jaTinha: [] }
+    if (!a.cnpj) return { ...base, status: "SEM_CNPJ", detalhe: "Nome sem CNPJ — não dá para achar o item" }
     const mesmos = pdfsPorCnpj.get(a.cnpj) ?? []
-    if (mesmos.length > 1) {
-      // dois PDFs para o mesmo fundo: não escolhe sozinho qual vai para o item
-      job.registrar({ ...base, status: "DUPLICADO", detalhe: `Mesmo CNPJ em: ${mesmos.filter((x) => x !== a).map((x) => `${x.grupo}/${x.nome}`).join(", ")} — deixe só o correto` })
-      continue
-    }
+    // dois PDFs para o mesmo fundo: não escolhe sozinho qual vai para o item
+    if (mesmos.length > 1)
+      return { ...base, status: "DUPLICADO", detalhe: `Mesmo CNPJ em: ${mesmos.filter((x) => x !== a).map((x) => `${x.grupo}/${x.nome}`).join(", ")} — deixe só o correto` }
     const candidatos = porCnpj.get(a.cnpj) ?? []
     const doCliente = adm.clienteInterno ? candidatos.filter((c) => cliente(c).toLowerCase() === adm.clienteInterno!.toLowerCase()) : candidatos
     if (!doCliente.length) {
       const outro = candidatos.map((c) => `"${c.name}" (${cliente(c) || "sem cliente"})`).join(", ")
-      job.registrar({ ...base, status: "SEM_ITEM", detalhe: `Nenhum item ${formatarCnpj(a.cnpj)} do cliente ${adm.clienteInterno} em "${grupo.title}"${outro ? ` — existe como ${outro}` : ""}` })
-      continue
+      return { ...base, status: "SEM_ITEM", detalhe: `Nenhum item ${formatarCnpj(a.cnpj)} do cliente ${adm.clienteInterno} em "${grupo.title}"${outro ? ` — existe como ${outro}` : ""}` }
     }
-    if (doCliente.length > 1) {
-      job.registrar({ ...base, status: "DUPLICADO", detalhe: `${doCliente.length} itens com o mesmo CNPJ: ${doCliente.map((c) => c.name).join(" | ")}` })
-      continue
-    }
+    if (doCliente.length > 1) return { ...base, status: "DUPLICADO", detalhe: `${doCliente.length} itens com o mesmo CNPJ: ${doCliente.map((c) => c.name).join(" | ")}` }
     const item = doCliente[0]
-
-    // o que anexar neste item
-    const tarefas: { coluna: string; origem: string; nome: string; rotulo: string }[] = []
     const protocolo = conf?.protocoloDe.get(a)
-    if (conf && !protocolo) {
-      job.registrar({ ...base, status: "SEM_PROTOCOLO", detalhe: "Publicado sem protocolo na pasta — rode Organizar no Fundos.NET" })
-      continue
-    }
-    if (protocolo) tarefas.push({ coluna: int.colunaProtocolo, origem: protocolo, nome: nomeProtocoloPadrao(cfg, a.cnpj), rotulo: "protocolo" })
-    if (int.colunaRelatorio) tarefas.push({ coluna: int.colunaRelatorio, origem: a.arquivo, nome: nomeRelatorioPadrao(cfg, a.cnpj, a.fundo), rotulo: "relatório" })
+    if (conf && !protocolo) return { ...base, status: "SEM_PROTOCOLO", detalhe: "Publicado sem protocolo na pasta — rode Organizar no Fundos.NET" }
 
-    const feitos: string[] = []
+    const todas: TarefaInterno[] = []
+    if (protocolo) todas.push({ coluna: int.colunaProtocolo, origem: protocolo, nome: nomeProtocoloPadrao(cfg, a.cnpj), rotulo: "protocolo" })
+    if (int.colunaRelatorio) todas.push({ coluna: int.colunaRelatorio, origem: a.arquivo, nome: nomeRelatorioPadrao(cfg, a.cnpj, a.fundo), rotulo: "relatório" })
+    const tarefas: TarefaInterno[] = []
     const jaTinha: string[] = []
-    let erro = ""
-    for (const t of tarefas) {
+    for (const t of todas) {
       const existentes = nomesDeArquivos(item.valores[t.coluna]?.value)
       // já tem um arquivo deste fundo (CNPJ no nome) ou qualquer outro? não empilha
-      if (existentes.length) {
-        jaTinha.push(existentes.some((n) => soDigitos(n).includes(a.cnpj!)) ? t.rotulo : `${t.rotulo} (outro: ${existentes.join(", ")})`)
-        continue
-      }
+      if (existentes.length) jaTinha.push(existentes.some((n) => soDigitos(n).includes(a.cnpj!)) ? t.rotulo : `${t.rotulo} (outro: ${existentes.join(", ")})`)
+      else tarefas.push(t)
+    }
+    return { ...base, itemId: item.id, itemNome: item.name, tarefas, jaTinha }
+  })
+  return { quadro: board.name, grupo: grupo.title, boardId: int.boardId, itensQuadro: itens.length, itens: plano }
+}
+
+export async function executarInterno(cfg: Config, adm: AdministradoraCfg, opts: OpcoesInterno, job: Job) {
+  const plano = await planejarInterno(cfg, adm, opts)
+  job.log(`Quadro interno "${plano.quadro}" / ${plano.grupo}: ${plano.itensQuadro} itens — ${adm.nome} (Cliente "${adm.clienteInterno ?? "?"}") — modo ${opts.modo.toUpperCase()}`)
+  job.total = plano.itens.length
+  const mc = MondayClient.doEnv()
+  for (const it of plano.itens) {
+    if (job.cancelado) break
+    const base = { arquivo: it.arquivo, fundo: it.fundo, cnpj: it.cnpj }
+    if (it.status) {
+      job.registrar({ ...base, status: it.status, detalhe: it.detalhe ?? "" })
+      continue
+    }
+    const feitos: string[] = []
+    let erro = ""
+    for (const t of it.tarefas) {
       if (opts.modo === "simular") {
         feitos.push(`${t.rotulo} → ${t.nome}`)
         continue
       }
       try {
-        await mc.anexar(item.id, t.coluna, t.origem, t.nome)
+        await mc.anexar(it.itemId!, t.coluna, t.origem, t.nome)
         feitos.push(`${t.rotulo} ${t.nome}`)
       } catch (e) {
         erro = `${t.rotulo}: ${e instanceof Error ? e.message : String(e)}`
       }
     }
-    const status: StatusItem = erro ? "ERRO" : feitos.length ? (opts.modo === "simular" ? "PRONTO" : "ANEXADO") : "JA_ANEXADO"
-    const partes = [feitos.length && `${opts.modo === "simular" ? "anexaria" : "anexado"}: ${feitos.join("; ")}`, jaTinha.length && `já tinha: ${jaTinha.join("; ")}`, erro]
-    job.registrar({ ...base, status, detalhe: `item "${item.name}" — ${partes.filter(Boolean).join(" · ")}` })
+    job.registrar({ ...base, ...fecharItemInterno(opts.modo, it, feitos, erro) })
   }
   if (opts.modo === "enviar") invalidarStatusInterno()
 }

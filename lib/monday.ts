@@ -114,13 +114,17 @@ export class MondayClient {
     return d.create_item.id
   }
 
-  /** Anexa um arquivo local na coluna de arquivo do item (opcionalmente com outro nome no Monday). */
-  async anexar(itemId: string, colunaArquivo: string, arquivo: string, nomeNoMonday?: string): Promise<string> {
-    const nome = nomeNoMonday ?? path.basename(arquivo)
-    const tipo = /\.zip$/i.test(nome) ? "application/zip" : "application/pdf"
+  /**
+   * Anexa um arquivo na coluna de arquivo do item (opcionalmente com outro nome no Monday).
+   * `arquivo` = caminho no disco, ou os bytes (app publicado: o arquivo vem do navegador).
+   */
+  async anexar(itemId: string, colunaArquivo: string, arquivo: string | Uint8Array, nomeNoMonday?: string): Promise<string> {
+    const nome = nomeNoMonday ?? (typeof arquivo === "string" ? path.basename(arquivo) : "arquivo")
+    const tipo = /\.zip$/i.test(nome) ? "application/zip" : /\.png$/i.test(nome) ? "image/png" : "application/pdf"
+    const bytes = typeof arquivo === "string" ? fs.readFileSync(arquivo) : arquivo
     const form = new FormData()
     form.append("query", `mutation ($file: File!) { add_file_to_column(item_id: ${Number(itemId)}, column_id: "${colunaArquivo}", file: $file) { id } }`)
-    form.append("variables[file]", new Blob([fs.readFileSync(arquivo)], { type: tipo }), nome)
+    form.append("variables[file]", new Blob([new Uint8Array(bytes)], { type: tipo }), nome)
     for (let tentativa = 0; ; tentativa++) {
       const r = await fetch(API_FILE, { method: "POST", headers: { Authorization: this.token, "API-Version": API_VERSION }, body: form })
       const j = (await r.json().catch(() => ({}))) as { data?: { add_file_to_column: { id: string } }; errors?: { message: string }[]; error_message?: string }

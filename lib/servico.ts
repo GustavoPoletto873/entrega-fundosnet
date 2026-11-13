@@ -1,5 +1,4 @@
 import "server-only"
-import fs from "node:fs"
 import path from "node:path"
 import { administradora, carregarConfig, grupoMonday, pastasMonday, resolverPasta, type Canal, type Config } from "./config"
 import { comCacheDeListagem, listagemEmCache, listarPdfs } from "./arquivos"
@@ -13,6 +12,7 @@ import type { ModoEmail } from "./email"
 import { iniciarJob, jobsAtivos, listarHistorico, type Job, type JobResumo } from "./jobs"
 import { loadSecrets } from "./secrets"
 import { naVercel } from "./rede"
+import { existe, listar } from "./vfs"
 
 export type TipoExecucao = Canal
 
@@ -151,22 +151,21 @@ function contarPdfs(dir: string, recursivo: boolean): number {
 }
 
 function contarPdfsAgora(dir: string, recursivo: boolean): number {
-  if (!fs.existsSync(dir)) return 0
+  if (!existe(dir)) return 0
   let n = 0
-  for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (d.isFile() && /\.pdf$/i.test(d.name)) n++
-    else if (recursivo && d.isDirectory()) n += contarPdfs(path.join(/*turbopackIgnore: true*/ dir, d.name), true)
+  for (const d of listar(dir)) {
+    if (!d.dir && /\.pdf$/i.test(d.nome)) n++
+    else if (recursivo && d.dir) n += contarPdfs(path.join(/*turbopackIgnore: true*/ dir, d.nome), true)
   }
   return n
 }
 
 function infoPasta(cfg: Config, caminho: string, recursivo = false): PastaInfo {
   const p = resolverPasta(cfg, caminho)
-  const existe = fs.existsSync(p)
-  if (!existe) return { caminho, existe, pdfs: 0, semCnpj: 0 }
-  if (recursivo) return { caminho, existe, pdfs: contarPdfs(p, true), semCnpj: 0 }
+  if (!existe(p)) return { caminho, existe: false, pdfs: 0, semCnpj: 0 }
+  if (recursivo) return { caminho, existe: true, pdfs: contarPdfs(p, true), semCnpj: 0 }
   const pdfs = listarPdfs(p)
-  return { caminho, existe, pdfs: pdfs.length, semCnpj: pdfs.filter((x) => !x.cnpj).length }
+  return { caminho, existe: true, pdfs: pdfs.length, semCnpj: pdfs.filter((x) => !x.cnpj).length }
 }
 
 export async function montarPainel(forcarMonday = false): Promise<Painel> {
@@ -220,7 +219,7 @@ async function montarPainelInterno(forcarMonday: boolean): Promise<Painel> {
   })
   return {
     nuvem: naVercel(),
-    trimestre: { ...cfg.trimestre, baseExiste: fs.existsSync(cfg.trimestre.pastaBase) },
+    trimestre: { ...cfg.trimestre, baseExiste: existe(resolverPasta(cfg, "")) },
     monday: { token: !!sec.raw.MONDAY_TOKEN, workspaceId: cfg.monday.workspaceId },
     email: { remetente: cfg.email.remetente, transporte: cfg.email.transporte, senha: !!sec.raw.SMTP_PASS },
     administradoras,

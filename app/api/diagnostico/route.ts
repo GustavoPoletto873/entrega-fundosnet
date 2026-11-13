@@ -11,7 +11,7 @@ import { erroJson } from "@/lib/api"
  * o Fundos.NET aceita login vindo deste servidor? O Monday responde? O Drive (G:) existe aqui?
  * Só lê: faz login e uma consulta vazia, não envia nada.
  */
-export const maxDuration = 60
+export const maxDuration = 120
 
 async function medir<T>(fn: () => Promise<T>) {
   const t = Date.now()
@@ -23,15 +23,17 @@ async function medir<T>(fn: () => Promise<T>) {
   }
 }
 
-export async function GET() {
+export const dynamic = "force-dynamic"
+
+export async function GET(req: Request) {
   try {
-    return await diagnosticar()
+    return await diagnosticar(new URL(req.url).searchParams.get("chromium") === "1")
   } catch (e) {
     return erroJson(e)
   }
 }
 
-async function diagnosticar() {
+async function diagnosticar(testarChromium: boolean) {
   const cfg = carregarConfig()
   const sec = loadSecrets()
 
@@ -56,6 +58,24 @@ async function diagnosticar() {
     return { usuario: d.me.name }
   })
 
+  // ?chromium=1: abre o Chromium do servidor, faz login no Fundos.NET e gera um PDF (o que o envio e os protocolos usam)
+  const chromium = testarChromium
+    ? await medir(async () => {
+        const [conta, cred] = Object.entries(sec.fundosnet)[0] ?? []
+        if (!cred) throw new Error("sem credencial do Fundos.NET")
+        const { FundosNetClient } = await import("@/lib/fundosnet/client")
+        const fn = await FundosNetClient.launch({ headless: true }, () => {})
+        try {
+          const versao = fn.browser.version()
+          await fn.login(cred)
+          const pdf = await fn.page.pdf({ format: "A4" })
+          return { conta, versao, login: "ok", pdfBytes: pdf.length }
+        } finally {
+          await fn.close()
+        }
+      })
+    : "use ?chromium=1"
+
   return Response.json({
     ambiente: naVercel() ? "vercel" : "computador",
     regiao: process.env.VERCEL_REGION ?? null,
@@ -64,5 +84,7 @@ async function diagnosticar() {
     credenciais: { fundosnet: Object.keys(sec.fundosnet), monday: !!sec.raw.MONDAY_TOKEN, smtp: !!sec.raw.SMTP_PASS },
     fundosnet,
     monday,
+    chromium,
+    blob: !!process.env.BLOB_READ_WRITE_TOKEN,
   })
 }

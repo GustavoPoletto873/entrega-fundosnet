@@ -1,7 +1,7 @@
-import fs from "node:fs"
 import path from "node:path"
 import { listagemEmCache, listarPdfs, type ArquivoCvm } from "./arquivos"
 import { resolverPasta, type AdministradoraCfg, type Config } from "./config"
+import { existe, listar, nomeBase } from "./vfs"
 
 /**
  * Conferência Publicados × Protocolos: todo PDF entregue precisa do protocolo do Fundos.NET na pasta de protocolos
@@ -64,12 +64,12 @@ function distancia(a: string, b: string) {
 
 function listarProtocolos(pasta: string): Protocolo[] {
   return listagemEmCache(`protocolos|${pasta}`, () => {
-    if (!fs.existsSync(pasta)) return []
+    if (!existe(pasta)) return []
     const saida: Protocolo[] = []
-    for (const d of fs.readdirSync(pasta, { withFileTypes: true })) {
-      const p = path.join(/*turbopackIgnore: true*/ pasta, d.name)
-      if (d.isDirectory()) saida.push(...listarProtocolos(p))
-      else if (/\.pdf$/i.test(d.name)) saida.push({ arquivo: p, digitos: d.name.replace(/\D/g, ""), palavras: palavrasDoNome(d.name) })
+    for (const d of listar(pasta)) {
+      const p = path.join(/*turbopackIgnore: true*/ pasta, d.nome)
+      if (d.dir) saida.push(...listarProtocolos(p))
+      else if (/\.pdf$/i.test(d.nome)) saida.push({ arquivo: p, digitos: d.nome.replace(/\D/g, ""), palavras: palavrasDoNome(d.nome) })
     }
     return saida
   })
@@ -104,7 +104,7 @@ function calcularConferencia(cfg: Config, adm: AdministradoraCfg): ConferenciaPr
   for (const a of publicados) {
     if (!a.cnpj) continue
     const achados = protocolos.filter((p) => p.digitos.includes(a.cnpj!))
-    const melhor = achados.find((p) => path.basename(p.arquivo).startsWith(a.cnpj!)) ?? achados[0]
+    const melhor = achados.find((p) => nomeBase(p.arquivo).startsWith(a.cnpj!)) ?? achados[0]
     if (melhor) temProtocolo.set(a, melhor.arquivo)
   }
 

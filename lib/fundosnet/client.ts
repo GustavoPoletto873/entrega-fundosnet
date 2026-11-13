@@ -1,6 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
-import { chromium, type Browser, type BrowserContext, type Page } from "playwright"
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core"
 import type { Credencial } from "../secrets"
 import { FNET_BASE, SessaoExpirada, acharEntrega, formatarCnpj, lerResposta, paramsBusca, soDigitos, type Entrega } from "./comum"
 
@@ -20,6 +20,23 @@ export type DocumentoAlvo = {
 }
 
 export type LaunchOpts = { headless?: boolean; channel?: string; slowMo?: number }
+
+/** PDF a anexar: caminho no disco (app no computador) ou bytes vindos do navegador (app publicado). */
+export type Anexo = string | { nome: string; bytes: Buffer }
+
+const MARGEM_PDF = { top: "12mm", bottom: "12mm", left: "10mm", right: "10mm" }
+
+/**
+ * No computador usa o Edge/Chrome instalado. No servidor Linux (Vercel) usa o Chromium empacotado
+ * (@sparticuz/chromium), carregado só aqui para não pesar nas outras rotas.
+ */
+async function abrirNavegador(opts: LaunchOpts): Promise<Browser> {
+  if (process.platform === "linux") {
+    const { default: sparticuz } = await import("@sparticuz/chromium")
+    return chromium.launch({ executablePath: await sparticuz.executablePath(), args: sparticuz.args, headless: true })
+  }
+  return chromium.launch({ channel: opts.channel ?? "msedge", headless: opts.headless ?? true, slowMo: opts.slowMo })
+}
 
 /** Erro de negócio: documento já entregue para a mesma data de referência. */
 export class JaEnviadoError extends Error {
@@ -53,11 +70,7 @@ export class FundosNetClient {
   }
 
   static async launch(opts: LaunchOpts = {}, log: Logger = console.log) {
-    const browser = await chromium.launch({
-      channel: opts.channel ?? "msedge",
-      headless: opts.headless ?? true,
-      slowMo: opts.slowMo,
-    })
+    const browser = await abrirNavegador(opts)
     const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, acceptDownloads: true })
     const page = await context.newPage()
     page.setDefaultTimeout(30_000)
@@ -133,26 +146,31 @@ export class FundosNetClient {
     return acharEntrega(await this.consultarEntregas(cnpj, dataReferencia), tipo, dataReferencia)
   }
 
-  /** Gera o PDF do protocolo oficial de um documento já entregue. Requer headless. */
-  async salvarProtocolo(idDocumento: number, destino: string) {
+  /**
+   * Protocolo oficial de um documento já entregue, como o site imprime.
+   * PDF em headless; no modo visível (debug) o Chromium não gera PDF e devolvemos um PNG.
+   */
+  async protocolo(idDocumento: number): Promise<{ bytes: Buffer; ext: ".pdf" | ".png" }> {
     const p = await this.context.newPage()
     try {
       await p.goto(`${FNET_BASE}/acesso/visualizarProtocoloDocumento?idDocumento=${idDocumento}`, { waitUntil: "networkidle" })
       const texto = await p.locator("body").innerText()
       if (!/protocolo/i.test(texto)) throw new Error(`Página de protocolo inesperada para o documento ${idDocumento}`)
       await p.addStyleTag({ content: "input[type=button],button{display:none!important}" })
-      fs.mkdirSync(path.dirname(destino), { recursive: true })
-      if (this.headless) {
-        await p.pdf({ path: destino, format: "A4", printBackground: true, margin: { top: "12mm", bottom: "12mm", left: "10mm", right: "10mm" } })
-      } else {
-        // PDF só funciona em headless; no modo visível guardamos a imagem
-        destino = destino.replace(/\.pdf$/i, ".png")
-        await p.screenshot({ path: destino, fullPage: true })
-      }
-      return destino
+      if (this.headless) return { bytes: await p.pdf({ format: "A4", printBackground: true, margin: MARGEM_PDF }), ext: ".pdf" }
+      return { bytes: await p.screenshot({ fullPage: true }), ext: ".png" }
     } finally {
       await p.close()
     }
+  }
+
+  /** Gera o protocolo e grava em `destino` (vira .png no modo visível). */
+  async salvarProtocolo(idDocumento: number, destino: string) {
+    const { bytes, ext } = await this.protocolo(idDocumento)
+    destino = destino.replace(/\.pdf$/i, ext)
+    fs.mkdirSync(path.dirname(destino), { recursive: true })
+    fs.writeFileSync(destino, bytes)
+    return destino
   }
 
   /** Busca o fundo pelo CNPJ no select2 e seleciona. Retorna o texto exibido pelo Fundos.NET. */
@@ -244,13 +262,15 @@ export class FundosNetClient {
     return valor
   }
 
-  async anexar(arquivo: string) {
-    if (!fs.existsSync(arquivo)) throw new Error(`Arquivo não encontrado: ${arquivo}`)
-    await this.page.locator("#documentoAnexo").setInputFiles(arquivo)
+  async anexar(anexo: Anexo) {
+    if (typeof anexo === "string" && !fs.existsSync(anexo)) throw new Error(`Arquivo não encontrado: ${anexo}`)
+    await this.page
+      .locator("#documentoAnexo")
+      .setInputFiles(typeof anexo === "string" ? anexo : { name: anexo.nome, mimeType: "application/pdf", buffer: anexo.bytes })
     await this.page.waitForLoadState("networkidle")
     const dialogo = await this.lerDialogo()
     if (dialogo) throw new Error(`Anexo recusado: ${dialogo}`)
-    const nome = path.basename(arquivo)
+    const nome = typeof anexo === "string" ? path.basename(anexo) : anexo.nome
     await this.page.locator("#tblAnexos").getByText(nome, { exact: false }).waitFor({ timeout: 10_000 })
     this.log(`anexo: ${nome}`)
   }
@@ -283,8 +303,8 @@ export class FundosNetClient {
    * A confirmação de que entrou de fato é feita depois por `buscarEntrega`.
    */
   async enviar(
-    artefatosDir: string,
-    prefixo: string
+    /** onde guardar HTML/print da resposta (só no computador) */
+    artefatos?: { dir: string; prefixo: string }
   ): Promise<{ status: number; texto: string; confirmacoes: string[]; temProtocolo: boolean; textoProtocolo: string }> {
     const { page } = this
     const confirmacoes: string[] = []
@@ -313,10 +333,12 @@ export class FundosNetClient {
     const r = resp as Awaited<typeof respP>
     await page.waitForLoadState("load").catch(() => {})
     await page.waitForTimeout(1000)
-    fs.mkdirSync(artefatosDir, { recursive: true })
     const texto = (await page.locator("body").innerText().catch(() => "")).replace(/\s+/g, " ").trim()
-    fs.writeFileSync(path.join(artefatosDir, `${prefixo}-resposta.html`), await page.content().catch(() => ""))
-    await page.screenshot({ path: path.join(artefatosDir, `${prefixo}-resposta.png`), fullPage: true }).catch(() => {})
+    if (artefatos) {
+      fs.mkdirSync(artefatos.dir, { recursive: true })
+      fs.writeFileSync(path.join(artefatos.dir, `${artefatos.prefixo}-resposta.html`), await page.content().catch(() => ""))
+      await page.screenshot({ path: path.join(artefatos.dir, `${artefatos.prefixo}-resposta.png`), fullPage: true }).catch(() => {})
+    }
     // a página de resposta traz o protocolo num bloco #protocolo (o botão "Imprimir" do site imprime só ele)
     const bloco = page.locator("#protocolo")
     const temProtocolo = (await bloco.count()) > 0
@@ -324,20 +346,14 @@ export class FundosNetClient {
     return { status: r.status(), texto, confirmacoes, temProtocolo, textoProtocolo }
   }
 
-  /** PDF só do bloco #protocolo da página atual — equivalente ao "Imprimir" do site. Requer headless. */
-  async salvarProtocoloDaTela(destino: string) {
+  /** Só o bloco #protocolo da página atual — equivalente ao "Imprimir" do site (PNG no modo visível). */
+  async protocoloDaTela(): Promise<{ bytes: Buffer; ext: ".pdf" | ".png" }> {
     await this.page.addStyleTag({
       content:
         "body *{visibility:hidden!important} #protocolo,#protocolo *{visibility:visible!important} #protocolo{position:absolute;left:0;top:0;width:100%} #imprimir,input[type=button],button{display:none!important}",
     })
-    fs.mkdirSync(path.dirname(destino), { recursive: true })
-    if (this.headless) {
-      await this.page.pdf({ path: destino, format: "A4", printBackground: true, margin: { top: "12mm", bottom: "12mm", left: "10mm", right: "10mm" } })
-    } else {
-      destino = destino.replace(/\.pdf$/i, ".png")
-      await this.page.locator("#protocolo").first().screenshot({ path: destino })
-    }
-    return destino
+    if (this.headless) return { bytes: await this.page.pdf({ format: "A4", printBackground: true, margin: MARGEM_PDF }), ext: ".pdf" }
+    return { bytes: await this.page.locator("#protocolo").first().screenshot(), ext: ".png" }
   }
 
   /** Texto do diálogo jQuery-UI aberto (avisos do site), fechando-o. */

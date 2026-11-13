@@ -1,5 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
+import { existe, listar, nomeBase, tamanho } from "./vfs"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { resolverPasta, type AdministradoraCfg, type Config } from "./config"
 
@@ -59,17 +60,16 @@ export function listagemEmCache<T>(chave: string, ler: () => T): T {
 }
 
 /** Lista PDFs de uma pasta (não recursivo) com fundo/CNPJ extraídos do nome. O tamanho é lido só se for usado. */
-export function listarPdfs(pasta: string, grupo = path.basename(pasta)): ArquivoCvm[] {
+export function listarPdfs(pasta: string, grupo = nomeBase(pasta)): ArquivoCvm[] {
   return listagemEmCache(`pdfs|${pasta}|${grupo}`, () => {
-    if (!fs.existsSync(pasta)) return []
-    return fs
-      .readdirSync(pasta, { withFileTypes: true })
-      .filter((d) => d.isFile() && /\.pdf$/i.test(d.name))
+    if (!existe(pasta)) return []
+    return listar(pasta)
+      .filter((d) => !d.dir && /\.pdf$/i.test(d.nome))
       .map((d) => {
-        const arquivo = path.join(/*turbopackIgnore: true*/ pasta, d.name)
-        const item = { arquivo, nome: d.name, grupo, ...parseNomeArquivo(d.name) } as ArquivoCvm
+        const arquivo = path.join(/*turbopackIgnore: true*/ pasta, d.nome)
+        const item = { arquivo, nome: d.nome, grupo, ...parseNomeArquivo(d.nome) } as ArquivoCvm
         let tam: number | undefined
-        Object.defineProperty(item, "tamanho", { get: () => (tam ??= fs.statSync(arquivo).size), enumerable: true })
+        Object.defineProperty(item, "tamanho", { get: () => (tam ??= tamanho(arquivo)), enumerable: true })
         return item
       })
       .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"))
@@ -79,6 +79,20 @@ export function listarPdfs(pasta: string, grupo = path.basename(pasta)): Arquivo
 /** PDFs das pastas de origem da administradora (ou das pastas informadas). */
 export function arquivosDaAdministradora(cfg: Config, adm: AdministradoraCfg, pastas?: string[]): ArquivoCvm[] {
   return (pastas ?? adm.pastas.origem).flatMap((p) => listarPdfs(resolverPasta(cfg, p)))
+}
+
+/** Filtro por nome ou CNPJ (com ou sem pontuação). */
+export function filtrarArquivos(lista: ArquivoCvm[], filtro?: string) {
+  if (!filtro) return lista
+  const f = filtro.toLowerCase().replace(/[./-]/g, "")
+  return lista.filter((a) => a.nome.toLowerCase().includes(filtro.toLowerCase()) || (a.cnpj ?? "").includes(f))
+}
+
+/** CNPJs que aparecem em mais de um PDF da lista (não dá para saber qual entregar). */
+export function cnpjsRepetidos(lista: ArquivoCvm[]) {
+  const n = new Map<string, number>()
+  for (const a of lista) if (a.cnpj) n.set(a.cnpj, (n.get(a.cnpj) ?? 0) + 1)
+  return new Set([...n].filter(([, q]) => q > 1).map(([c]) => c))
 }
 
 /** Move um arquivo para a pasta destino sem sobrescrever (acrescenta " (2)", " (3)"...). */
@@ -111,11 +125,11 @@ export function caminhoLivre(pasta: string, nome: string): string {
 
 /** Procura (recursivamente) um PDF cujo nome contém o CNPJ. Usado para não duplicar protocolos. */
 export function acharPdfComCnpj(pasta: string, cnpj: string): string | null {
-  if (!fs.existsSync(pasta)) return null
-  for (const d of fs.readdirSync(pasta, { withFileTypes: true })) {
-    const p = path.join(/*turbopackIgnore: true*/ pasta, d.name)
-    if (d.isFile() && /\.pdf$/i.test(d.name) && d.name.replace(/\D/g, "").includes(cnpj)) return p
-    if (d.isDirectory()) {
+  if (!existe(pasta)) return null
+  for (const d of listar(pasta)) {
+    const p = path.join(/*turbopackIgnore: true*/ pasta, d.nome)
+    if (!d.dir && /\.pdf$/i.test(d.nome) && d.nome.replace(/\D/g, "").includes(cnpj)) return p
+    if (d.dir) {
       const sub = acharPdfComCnpj(p, cnpj)
       if (sub) return sub
     }

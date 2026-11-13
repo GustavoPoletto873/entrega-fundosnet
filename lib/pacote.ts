@@ -16,6 +16,7 @@ import { MondayClient, PREFIXO_PACOTE, invalidarStatusMonday, nomesDeArquivos } 
 import { conferirProtocolos } from "./protocolos"
 import { criarZipComNomes } from "./zip"
 import { formatarCnpj } from "./fundosnet/comum"
+import { nomeBase } from "./vfs"
 
 /**
  * Pacote do trimestre por administradora:
@@ -149,7 +150,6 @@ export async function executarPacote(cfg: Config, adm: AdministradoraCfg, opts: 
   if (!adm.canais.includes("pacote") || !adm.monday) throw new Error(`${adm.nome} não tem pacote/board EXT configurado`)
   const c = montarConteudo(cfg, adm)
   const pasta = pastaPacote(cfg, adm)
-  const rot = cfg.trimestre.rotulo
   job.total = opts.modo === "simular" ? c.relatorios.length + c.nix.length + c.protocolos.length + c.problemas.length : c.problemas.length + 2
   job.log(`${adm.nome}: ${c.relatorios.length} relatório(s) CVM, ${c.nix.length} NIX, ${c.protocolos.length} protocolo(s) — pasta ${pasta}`)
 
@@ -165,7 +165,7 @@ export async function executarPacote(cfg: Config, adm: AdministradoraCfg, opts: 
       [c.nix, SUBPASTAS.nix],
       [c.protocolos, SUBPASTAS.protocolos],
     ] as const)
-      for (const e of lista) job.registrar({ arquivo: path.basename(e.origem), fundo: e.fundo, cnpj: e.cnpj, status: "PRONTO", detalhe: `→ ${sub}\\${e.nome}` })
+      for (const e of lista) job.registrar({ arquivo: nomeBase(e.origem), fundo: e.fundo, cnpj: e.cnpj, status: "PRONTO", detalhe: `→ ${sub}\\${e.nome}` })
     return
   }
 
@@ -176,7 +176,36 @@ export async function executarPacote(cfg: Config, adm: AdministradoraCfg, opts: 
   job.log(`pastas padronizadas atualizadas em ${pasta}`)
 
   // 2) zips (também ficam na pasta do pacote)
-  const zips: { nome: string; linha: string; entradas: { origem: string; nomeNoZip: string }[] }[] = []
+  const zips = zipsDoPacote(cfg, adm, c)
+  job.total = c.problemas.length + zips.length
+
+  // 3) Monday EXT: uma linha por zip no grupo do trimestre; substitui o zip anterior
+  const mc = MondayClient.doEnv()
+  try {
+    for (const z of zips) {
+      if (job.cancelado) break
+      const destino = path.join(/*turbopackIgnore: true*/ pasta, z.nome)
+      const zip = await criarZipComNomes(z.entradas, destino)
+      const mb = (zip.bytes / 1024 / 1024).toFixed(1)
+      try {
+        const linha = await prepararLinhaPacote(mc, cfg, adm, z.linha)
+        await mc.anexar(linha.itemId, linha.coluna, zip.caminho)
+        job.registrar({ arquivo: z.nome, fundo: `${z.entradas.length} arquivo(s), ${mb} MB`, status: "ANEXADO", detalhe: `"${z.linha}" em ${linha.local}`, destino })
+      } catch (e) {
+        job.registrar({ arquivo: z.nome, fundo: `${z.entradas.length} arquivo(s), ${mb} MB`, status: "ERRO", detalhe: e instanceof Error ? e.message : String(e), destino })
+      }
+    }
+  } finally {
+    invalidarStatusMonday(adm.monday.boardId)
+  }
+}
+
+export type ZipPacote = { nome: string; linha: string; entradas: { origem: string; nomeNoZip: string }[] }
+
+/** Os dois zips do trimestre (relatórios CVM + NIX / protocolos) e a linha "📦" de cada um no board EXT. */
+export function zipsDoPacote(cfg: Config, adm: AdministradoraCfg, c: ConteudoPacote): ZipPacote[] {
+  const rot = cfg.trimestre.rotulo
+  const zips: ZipPacote[] = []
   const entradasRel = [
     ...c.relatorios.map((e) => ({ origem: e.origem, nomeNoZip: `${SUBPASTAS.relatorios}/${e.nome}` })),
     ...c.nix.map((e) => ({ origem: e.origem, nomeNoZip: `${SUBPASTAS.nix}/${e.nome}` })),
@@ -188,31 +217,20 @@ export async function executarPacote(cfg: Config, adm: AdministradoraCfg, opts: 
       linha: `${PREFIXO_PACOTE} Protocolos ${rot}`,
       entradas: c.protocolos.map((e) => ({ origem: e.origem, nomeNoZip: `${SUBPASTAS.protocolos}/${e.nome}` })),
     })
+  return zips
+}
 
-  job.total = c.problemas.length + zips.length
-
-  // 3) Monday EXT: uma linha por zip no grupo do trimestre; substitui o zip anterior
-  const mc = MondayClient.doEnv()
+/** Acha (ou cria) a linha "📦" no grupo do trimestre do board EXT e esvazia o zip anterior. */
+export async function prepararLinhaPacote(mc: MondayClient, cfg: Config, adm: AdministradoraCfg, linha: string) {
+  if (!adm.monday) throw new Error(`${adm.nome} não tem board EXT configurado`)
+  const rot = cfg.trimestre.rotulo
+  if (![`${PREFIXO_PACOTE} Relatórios ${rot}`, `${PREFIXO_PACOTE} Protocolos ${rot}`].includes(linha)) throw new Error(`Linha de pacote inesperada: ${linha}`)
   const boardId = adm.monday.boardId
+  const coluna = cfg.monday.colunaArquivo
   const { board, grupo } = await mc.grupoPorTitulo(boardId, grupoMonday(cfg, adm))
-  const linhas = await mc.itensBrutos(boardId, grupo.id, [cfg.monday.colunaArquivo])
-  try {
-    for (const z of zips) {
-      if (job.cancelado) break
-      const destino = path.join(/*turbopackIgnore: true*/ pasta, z.nome)
-      const zip = await criarZipComNomes(z.entradas, destino)
-      const mb = (zip.bytes / 1024 / 1024).toFixed(1)
-      try {
-        const existente = linhas.find((l) => l.name.trim() === z.linha)
-        const itemId = existente?.id ?? (await mc.criarItem(boardId, grupo.id, z.linha))
-        if (existente && nomesDeArquivos(existente.valores[cfg.monday.colunaArquivo]?.value).length) await mc.limparArquivos(boardId, itemId, cfg.monday.colunaArquivo)
-        await mc.anexar(itemId, cfg.monday.colunaArquivo, zip.caminho)
-        job.registrar({ arquivo: z.nome, fundo: `${z.entradas.length} arquivo(s), ${mb} MB`, status: "ANEXADO", detalhe: `"${z.linha}" em ${board} / ${grupo.title}`, destino })
-      } catch (e) {
-        job.registrar({ arquivo: z.nome, fundo: `${z.entradas.length} arquivo(s), ${mb} MB`, status: "ERRO", detalhe: e instanceof Error ? e.message : String(e), destino })
-      }
-    }
-  } finally {
-    invalidarStatusMonday(boardId)
-  }
+  const linhas = await mc.itensBrutos(boardId, grupo.id, [coluna])
+  const existente = linhas.find((l) => l.name.trim() === linha)
+  const itemId = existente?.id ?? (await mc.criarItem(boardId, grupo.id, linha))
+  if (existente && nomesDeArquivos(existente.valores[coluna]?.value).length) await mc.limparArquivos(boardId, itemId, coluna)
+  return { itemId, coluna, boardId, local: `${board} / ${grupo.title}` }
 }

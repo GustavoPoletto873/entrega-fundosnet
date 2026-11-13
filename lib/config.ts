@@ -104,6 +104,13 @@ export function salvarConfig(cfg: Config) {
 }
 
 export function resolverPasta(cfg: Config, p: string) {
+  if (process.platform !== "win32") {
+    // app publicado (Linux): a config usa caminhos do Windows ("G:\...", "ID\_Relatórios CVM"); aqui tudo vira "/"
+    // para que path.join/basename funcionem — a leitura é feita pelo retrato que o navegador manda (lib/vfs)
+    const base = cfg.trimestre.pastaBase.replace(/\\/g, "/")
+    const rel = p.replace(/\\/g, "/")
+    return /^[a-z]:\//i.test(rel) || rel.startsWith("/") ? rel : path.posix.join(base, rel)
+  }
   return path.isAbsolute(p) ? p : path.join(/*turbopackIgnore: true*/ cfg.trimestre.pastaBase, p)
 }
 
