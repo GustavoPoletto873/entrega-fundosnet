@@ -1,0 +1,207 @@
+"use client"
+
+import * as React from "react"
+import Link from "next/link"
+import { toast } from "sonner"
+import { ArrowLeftIcon, DownloadIcon, SearchIcon, SquareIcon } from "lucide-react"
+import { Button, buttonVariants } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Progress } from "@/components/ui/progress"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { cn } from "@/lib/utils"
+import type { JobResumo, ResultadoItem, StatusItem } from "@/lib/jobs"
+import type { TipoExecucao } from "@/lib/servico"
+import { StatusItemBadge, StatusJobBadge, TomBadge } from "./status-badge"
+import { useDadosAoVivo } from "./use-dados"
+import { ORDEM_STATUS, STATUS_ITEM, TIPO_ROTULO, TOM_CLASSES, duracao, ehEnvioReal, formatarCnpj, formatarQuando, rotuloModo } from "./rotulos"
+
+type Detalhe = {
+  resumo: JobResumo
+  itens: ResultadoItem[]
+  logs: { quando: string; msg: string }[]
+  arquivos: { csv: boolean; semPdf: boolean }
+}
+
+export function ExecucaoCliente({ id }: { id: string }) {
+  const [filtroStatus, setFiltroStatus] = React.useState<StatusItem | null>(null)
+  const [busca, setBusca] = React.useState("")
+  const { dados: d, erro } = useDadosAoVivo<Detalhe>(`/api/execucoes/${encodeURIComponent(id)}`, (x) => (x?.resumo.status === "rodando" ? 1500 : null))
+  const rodando = d?.resumo.status === "rodando"
+
+  async function cancelar() {
+    const r = await fetch(`/api/execucoes/${id}/cancelar`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+    if (r.ok) toast("Cancelamento solicitado — termina após o item atual")
+    else toast.error((await r.json()).erro)
+  }
+
+  if (erro && !d) return <p className="text-sm text-erro">{erro}</p>
+  if (!d) return <div className="h-96 animate-pulse rounded-xl border border-border bg-card" />
+
+  const { resumo, itens, logs } = d
+  const termo = busca.trim().toLowerCase()
+  const termoDigitos = termo.replace(/\D/g, "")
+  // problemas primeiro (ordem de ORDEM_STATUS), mantendo a ordem de processamento dentro de cada status
+  const peso = (s: StatusItem) => ORDEM_STATUS.indexOf(s)
+  const visiveis = [...itens].sort((a, b) => peso(a.status) - peso(b.status)).filter(
+    (i) =>
+      (!filtroStatus || i.status === filtroStatus) &&
+      (!termo ||
+        i.arquivo.toLowerCase().includes(termo) ||
+        (i.fundo ?? "").toLowerCase().includes(termo) ||
+        (i.detalhe ?? "").toLowerCase().includes(termo) ||
+        (termoDigitos.length >= 3 && (i.cnpj ?? "").includes(termoDigitos)))
+  )
+  const pct = resumo.total ? Math.round((resumo.processados / resumo.total) * 100) : null
+
+  return (
+    <div className="grid gap-6">
+      <Link href="/execucoes" className="inline-flex w-fit items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
+        <ArrowLeftIcon className="size-4" /> Execuções
+      </Link>
+
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="grid gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusJobBadge status={resumo.status} />
+            <TomBadge tom={ehEnvioReal(resumo.modo) ? "erro" : "neutro"}>{rotuloModo(resumo.modo)}</TomBadge>
+          </div>
+          <h1 className="text-3xl font-medium tracking-tight">
+            {TIPO_ROTULO[resumo.tipo as TipoExecucao] ?? resumo.tipo}{" "}
+            <span className="font-serif font-normal italic text-muted-foreground">— {resumo.administradora}</span>
+          </h1>
+          <p className="text-xs text-muted-foreground">
+            Início {formatarQuando(resumo.inicio)} · {duracao(resumo.inicio, resumo.fim, rodando)}
+            {rodando ? " até agora" : ""} · <span className="font-mono">{resumo.id}</span>
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {rodando && (
+            <Button variant="outline" size="sm" onClick={cancelar}>
+              <SquareIcon /> Cancelar
+            </Button>
+          )}
+          {d.arquivos.semPdf && (
+            <a className={buttonVariants({ variant: "outline", size: "sm" })} href={`/api/execucoes/${id}/csv?arquivo=sem-pdf`}>
+              <DownloadIcon /> Itens sem PDF
+            </a>
+          )}
+          {d.arquivos.csv && (
+            <a className={buttonVariants({ variant: "outline", size: "sm" })} href={`/api/execucoes/${id}/csv`}>
+              <DownloadIcon /> Resultado (CSV)
+            </a>
+          )}
+        </div>
+      </div>
+
+      {resumo.erro && <div className="rounded-lg border border-erro/30 bg-erro/5 px-4 py-3 text-sm text-erro">{resumo.erro}</div>}
+
+      <div className="grid gap-2">
+        <div className="flex items-baseline justify-between text-xs text-muted-foreground">
+          <span>
+            {resumo.processados} de {resumo.total || "?"} arquivo(s)
+          </span>
+          {pct !== null && <span className="font-mono">{pct}%</span>}
+        </div>
+        <Progress value={rodando ? pct : 100} />
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        <FiltroChip ativo={!filtroStatus} onClick={() => setFiltroStatus(null)} rotulo="Todos" n={itens.length} />
+        {ORDEM_STATUS.filter((s) => resumo.contagem[s]).map((s) => (
+          <FiltroChip
+            key={s}
+            ativo={filtroStatus === s}
+            onClick={() => setFiltroStatus(filtroStatus === s ? null : s)}
+            rotulo={STATUS_ITEM[s].rotulo}
+            n={resumo.contagem[s]!}
+            tom={STATUS_ITEM[s].tom}
+            ajuda={STATUS_ITEM[s].ajuda}
+          />
+        ))}
+        <div className="relative ml-auto w-full sm:w-64">
+          <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Input placeholder="Buscar fundo, arquivo ou CNPJ" value={busca} onChange={(e) => setBusca(e.target.value)} className="pl-8" />
+        </div>
+      </div>
+
+      <div className="overflow-hidden rounded-xl border border-border">
+        <Table>
+          <TableHeader>
+            <TableRow className="hover:bg-transparent">
+              <TableHead className="w-32">Status</TableHead>
+              <TableHead>Arquivo / fundo</TableHead>
+              <TableHead className="w-40">CNPJ</TableHead>
+              <TableHead>Detalhe</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {visiveis.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={4} className="py-10 text-center text-sm text-muted-foreground">
+                  {itens.length ? "Nada com esse filtro." : rodando ? "Aguardando o primeiro resultado…" : "Nenhum arquivo processado."}
+                </TableCell>
+              </TableRow>
+            )}
+            {visiveis.map((i, n) => (
+              <TableRow key={`${i.arquivo}-${n}`} className="align-top">
+                <TableCell>
+                  <StatusItemBadge status={i.status} />
+                </TableCell>
+                <TableCell className="max-w-[22rem] whitespace-normal">
+                  <div className="text-[13px] leading-snug">{i.fundo || "—"}</div>
+                  <div className="truncate font-mono text-[11px] text-muted-foreground" title={i.arquivo}>
+                    {i.arquivo}
+                  </div>
+                </TableCell>
+                <TableCell className="font-mono text-xs text-muted-foreground">{formatarCnpj(i.cnpj)}</TableCell>
+                <TableCell className="max-w-[28rem] text-xs leading-relaxed whitespace-normal text-muted-foreground">
+                  {i.detalhe}
+                  {i.protocolo && <div className="mt-1 truncate font-mono text-[11px] text-ok/80" title={i.protocolo}>protocolo: {i.protocolo}</div>}
+                  {i.destino && <div className="truncate font-mono text-[11px]" title={i.destino}>→ {i.destino}</div>}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+
+      <Log linhas={logs} vivo={rodando} />
+    </div>
+  )
+}
+
+function FiltroChip({ ativo, onClick, rotulo, n, tom, ajuda }: { ativo: boolean; onClick: () => void; rotulo: string; n: number; tom?: keyof typeof TOM_CLASSES; ajuda?: string }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={ajuda}
+      className={cn(
+        "inline-flex h-8 items-center gap-2 rounded-full border px-3 text-xs transition-colors",
+        ativo ? (tom ? TOM_CLASSES[tom] : "border-foreground/40 bg-foreground/10 text-foreground") : "border-border text-muted-foreground hover:text-foreground"
+      )}
+    >
+      {rotulo}
+      <span className="font-mono tabular-nums opacity-80">{n}</span>
+    </button>
+  )
+}
+
+function Log({ linhas, vivo }: { linhas: { quando: string; msg: string }[]; vivo: boolean }) {
+  const ref = React.useRef<HTMLDivElement>(null)
+  React.useEffect(() => {
+    if (vivo && ref.current) ref.current.scrollTop = ref.current.scrollHeight
+  }, [linhas.length, vivo])
+  return (
+    <details className="group rounded-xl border border-border bg-card" open={vivo}>
+      <summary className="cursor-pointer px-4 py-3 text-xs tracking-[0.12em] text-muted-foreground uppercase select-none">Log ({linhas.length})</summary>
+      <div ref={ref} className="max-h-80 overflow-auto border-t border-border px-4 py-3 font-mono text-[11.5px] leading-relaxed">
+        {linhas.map((l, i) => (
+          <div key={i} className={cn("whitespace-pre-wrap", /ERRO/.test(l.msg) && "text-erro")}>
+            <span className="text-muted-foreground/60">{l.quando.length > 8 ? l.quando.slice(11, 19) : l.quando}</span> {l.msg}
+          </div>
+        ))}
+      </div>
+    </details>
+  )
+}

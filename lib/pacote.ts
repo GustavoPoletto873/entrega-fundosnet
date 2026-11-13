@@ -1,0 +1,218 @@
+import fs from "node:fs"
+import path from "node:path"
+import { listarPdfs, type ArquivoCvm } from "./arquivos"
+import {
+  grupoMonday,
+  nomeNixPadrao,
+  nomeProtocoloPadrao,
+  nomeRelatorioPadrao,
+  pastaPacote,
+  resolverPasta,
+  type AdministradoraCfg,
+  type Config,
+} from "./config"
+import type { Job } from "./jobs"
+import { MondayClient, PREFIXO_PACOTE, invalidarStatusMonday, nomesDeArquivos } from "./monday"
+import { conferirProtocolos } from "./protocolos"
+import { criarZipComNomes } from "./zip"
+import { formatarCnpj } from "./fundosnet/comum"
+
+/**
+ * Pacote do trimestre por administradora:
+ *   <ADM>\_Pacote 3T2026\Relatórios CVM\CVM_<CNPJ>_<NOME>_3° TRIMESTRE.pdf
+ *   <ADM>\_Pacote 3T2026\Relatórios NIX\NIX_<CNPJ>_<NOME>_3° TRIMESTRE.pdf
+ *   <ADM>\_Pacote 3T2026\Protocolos\<CNPJ>_Informes_Periódicos_-_Informe_Trimestral_09-2026.pdf
+ * + dois zips (relatórios / protocolos) anexados em linhas "📦" do board EXT — em vez de um PDF por fundo.
+ * Os arquivos originais não são renomeados nem movidos: o pacote é uma cópia padronizada.
+ */
+
+export const SUBPASTAS = { relatorios: "Relatórios CVM", nix: "Relatórios NIX", protocolos: "Protocolos" } as const
+
+type Entrada = { origem: string; nome: string; cnpj: string | null; fundo: string }
+
+export type ConteudoPacote = {
+  relatorios: Entrada[]
+  nix: Entrada[]
+  protocolos: Entrada[]
+  /** motivos que bloqueiam a geração (o botão só libera sem nenhum) */
+  bloqueios: string[]
+  /** detalhes por arquivo dos bloqueios (para o relatório da execução) */
+  problemas: { arquivo: string; fundo: string; cnpj: string | null; detalhe: string; tipo: "SEM_CNPJ" | "DUPLICADO" | "SEM_PROTOCOLO" }[]
+}
+
+function fontesRelatorios(cfg: Config, adm: AdministradoraCfg): ArquivoCvm[] {
+  // quem entrega na CVM: o que já foi publicado; os demais: o que está nas pastas de origem
+  if (adm.canais.includes("fundosnet") && adm.pastas.publicados) return listarPdfs(resolverPasta(cfg, adm.pastas.publicados))
+  return adm.pastas.origem.flatMap((p) => listarPdfs(resolverPasta(cfg, p))).filter((a) => !/^NIX[_\s-]/i.test(a.nome))
+}
+
+function verificar(lista: ArquivoCvm[], rotulo: string, c: ConteudoPacote) {
+  const porCnpj = new Map<string, ArquivoCvm[]>()
+  for (const a of lista) {
+    if (!a.cnpj) {
+      c.problemas.push({ arquivo: a.nome, fundo: a.fundo, cnpj: null, tipo: "SEM_CNPJ", detalhe: `${rotulo}: nome sem CNPJ — não dá para padronizar` })
+      continue
+    }
+    porCnpj.set(a.cnpj, [...(porCnpj.get(a.cnpj) ?? []), a])
+  }
+  for (const [cnpj, arqs] of porCnpj)
+    if (arqs.length > 1)
+      for (const a of arqs) {
+        // "<CNPJ>.pdf" sozinho é o padrão de protocolo da Limine: provavelmente protocolo salvo na pasta errada
+        const pareceProtocolo = /^\d{14}(\s*\(\d+\))?\.pdf$/i.test(a.nome)
+        c.problemas.push({
+          arquivo: `${a.grupo}/${a.nome}`,
+          fundo: a.fundo,
+          cnpj,
+          tipo: "DUPLICADO",
+          detalhe: pareceProtocolo
+            ? `${rotulo}: "${a.nome}" parece um protocolo salvo na pasta de relatórios — mova para a pasta de protocolos`
+            : `${rotulo}: ${arqs.length} PDFs para ${formatarCnpj(cnpj)} — deixe só o correto`,
+        })
+      }
+  return [...porCnpj.values()].filter((a) => a.length === 1).map((a) => a[0])
+}
+
+export function montarConteudo(cfg: Config, adm: AdministradoraCfg): ConteudoPacote {
+  const c: ConteudoPacote = { relatorios: [], nix: [], protocolos: [], bloqueios: [], problemas: [] }
+  const usaFnet = adm.canais.includes("fundosnet")
+
+  const relatorios = verificar(fontesRelatorios(cfg, adm), "Relatório CVM", c)
+  c.relatorios = relatorios.map((a) => ({ origem: a.arquivo, nome: nomeRelatorioPadrao(cfg, a.cnpj!, a.fundo), cnpj: a.cnpj, fundo: a.fundo }))
+
+  const nix = verificar((adm.pastas.nix ?? []).flatMap((p) => listarPdfs(resolverPasta(cfg, p))), "Relatório NIX", c)
+  c.nix = nix.map((a) => ({ origem: a.arquivo, nome: nomeNixPadrao(cfg, a.cnpj!, a.fundo), cnpj: a.cnpj, fundo: a.fundo }))
+
+  if (usaFnet) {
+    const conf = conferirProtocolos(cfg, adm)
+    for (const a of relatorios) {
+      const p = conf?.protocoloDe.get(conf.lista.find((x) => x.arquivo === a.arquivo)!)
+      if (p) c.protocolos.push({ origem: p, nome: nomeProtocoloPadrao(cfg, a.cnpj!), cnpj: a.cnpj, fundo: a.fundo })
+      else c.problemas.push({ arquivo: a.nome, fundo: a.fundo, cnpj: a.cnpj, tipo: "SEM_PROTOCOLO", detalhe: "Publicado sem protocolo — rode Organizar no Fundos.NET" })
+    }
+  }
+
+  // motivos de bloqueio (resumo)
+  const aEnviar = usaFnet ? adm.pastas.origem.flatMap((p) => listarPdfs(resolverPasta(cfg, p))) : []
+  // arquivo sem CNPJ na pasta de envio não tem como ser entregue: é pendência (renomear ou tirar da pasta)
+  for (const a of aEnviar.filter((x) => !x.cnpj))
+    c.problemas.push({ arquivo: `${a.grupo}/${a.nome}`, fundo: a.fundo, cnpj: null, tipo: "SEM_CNPJ", detalhe: "Na pasta a enviar, mas sem CNPJ no nome — renomeie ou tire da pasta se não for relatório" })
+  if (aEnviar.length)
+    c.bloqueios.push(
+      `${aEnviar.length} PDF(s) ainda na pasta a enviar${aEnviar.length <= 3 ? ` (${aEnviar.map((a) => a.fundo || a.nome).join(", ")})` : ""} — envie ou organize antes`
+    )
+  const conta = (t: string) => c.problemas.filter((p) => p.tipo === t).length
+  if (conta("SEM_PROTOCOLO")) c.bloqueios.push(`${conta("SEM_PROTOCOLO")} publicado(s) sem protocolo`)
+  if (conta("DUPLICADO")) c.bloqueios.push(`${conta("DUPLICADO")} PDF(s) com CNPJ duplicado`)
+  if (conta("SEM_CNPJ")) c.bloqueios.push(`${conta("SEM_CNPJ")} PDF(s) sem CNPJ no nome`)
+  if (!c.relatorios.length && !c.nix.length) c.bloqueios.push("Nenhum relatório para empacotar")
+  return c
+}
+
+export type ResumoPacote = {
+  liberado: boolean
+  bloqueios: string[]
+  relatorios: number
+  nix: number
+  protocolos: number
+  pasta: string
+  /** problemas por arquivo (até 200) — o que alguém precisa resolver na pasta */
+  pendencias: ConteudoPacote["problemas"]
+}
+
+export function resumoPacote(cfg: Config, adm: AdministradoraCfg): ResumoPacote {
+  const c = montarConteudo(cfg, adm)
+  return {
+    liberado: !c.bloqueios.length,
+    bloqueios: c.bloqueios,
+    relatorios: c.relatorios.length,
+    nix: c.nix.length,
+    protocolos: c.protocolos.length,
+    pasta: pastaPacote(cfg, adm),
+    pendencias: c.problemas.slice(0, 200),
+  }
+}
+
+/* ── execução ─────────────────────────────────────────────────────── */
+
+export type OpcoesPacote = { modo: "simular" | "enviar" }
+
+/** Copia para a subpasta com o nome padrão e remove PDFs que não fazem mais parte do pacote (só dentro do _Pacote). */
+function sincronizarSubpasta(dir: string, entradas: Entrada[]) {
+  fs.mkdirSync(dir, { recursive: true })
+  const nomes = new Set(entradas.map((e) => e.nome))
+  for (const f of fs.readdirSync(dir)) if (/\.pdf$/i.test(f) && !nomes.has(f)) fs.unlinkSync(path.join(/*turbopackIgnore: true*/ dir, f))
+  for (const e of entradas) fs.copyFileSync(e.origem, path.join(/*turbopackIgnore: true*/ dir, e.nome))
+}
+
+export async function executarPacote(cfg: Config, adm: AdministradoraCfg, opts: OpcoesPacote, job: Job) {
+  if (!adm.canais.includes("pacote") || !adm.monday) throw new Error(`${adm.nome} não tem pacote/board EXT configurado`)
+  const c = montarConteudo(cfg, adm)
+  const pasta = pastaPacote(cfg, adm)
+  const rot = cfg.trimestre.rotulo
+  job.total = opts.modo === "simular" ? c.relatorios.length + c.nix.length + c.protocolos.length + c.problemas.length : c.problemas.length + 2
+  job.log(`${adm.nome}: ${c.relatorios.length} relatório(s) CVM, ${c.nix.length} NIX, ${c.protocolos.length} protocolo(s) — pasta ${pasta}`)
+
+  for (const p of c.problemas) job.registrar({ arquivo: p.arquivo, fundo: p.fundo, cnpj: p.cnpj, status: p.tipo, detalhe: p.detalhe })
+  if (c.bloqueios.length) {
+    job.log(`BLOQUEADO: ${c.bloqueios.join("; ")}`)
+    if (opts.modo === "enviar") throw new Error(`Pacote bloqueado: ${c.bloqueios.join("; ")}`)
+  }
+
+  if (opts.modo === "simular") {
+    for (const [lista, sub] of [
+      [c.relatorios, SUBPASTAS.relatorios],
+      [c.nix, SUBPASTAS.nix],
+      [c.protocolos, SUBPASTAS.protocolos],
+    ] as const)
+      for (const e of lista) job.registrar({ arquivo: path.basename(e.origem), fundo: e.fundo, cnpj: e.cnpj, status: "PRONTO", detalhe: `→ ${sub}\\${e.nome}` })
+    return
+  }
+
+  // 1) pastas separadas com nomes padronizados
+  sincronizarSubpasta(path.join(/*turbopackIgnore: true*/ pasta, SUBPASTAS.relatorios), c.relatorios)
+  if (c.nix.length) sincronizarSubpasta(path.join(/*turbopackIgnore: true*/ pasta, SUBPASTAS.nix), c.nix)
+  if (c.protocolos.length) sincronizarSubpasta(path.join(/*turbopackIgnore: true*/ pasta, SUBPASTAS.protocolos), c.protocolos)
+  job.log(`pastas padronizadas atualizadas em ${pasta}`)
+
+  // 2) zips (também ficam na pasta do pacote)
+  const zips: { nome: string; linha: string; entradas: { origem: string; nomeNoZip: string }[] }[] = []
+  const entradasRel = [
+    ...c.relatorios.map((e) => ({ origem: e.origem, nomeNoZip: `${SUBPASTAS.relatorios}/${e.nome}` })),
+    ...c.nix.map((e) => ({ origem: e.origem, nomeNoZip: `${SUBPASTAS.nix}/${e.nome}` })),
+  ]
+  if (entradasRel.length) zips.push({ nome: `Relatórios - ${adm.nome} - ${rot}.zip`, linha: `${PREFIXO_PACOTE} Relatórios ${rot}`, entradas: entradasRel })
+  if (c.protocolos.length)
+    zips.push({
+      nome: `Protocolos - ${adm.nome} - ${rot}.zip`,
+      linha: `${PREFIXO_PACOTE} Protocolos ${rot}`,
+      entradas: c.protocolos.map((e) => ({ origem: e.origem, nomeNoZip: `${SUBPASTAS.protocolos}/${e.nome}` })),
+    })
+
+  job.total = c.problemas.length + zips.length
+
+  // 3) Monday EXT: uma linha por zip no grupo do trimestre; substitui o zip anterior
+  const mc = MondayClient.doEnv()
+  const boardId = adm.monday.boardId
+  const { board, grupo } = await mc.grupoPorTitulo(boardId, grupoMonday(cfg, adm))
+  const linhas = await mc.itensBrutos(boardId, grupo.id, [cfg.monday.colunaArquivo])
+  try {
+    for (const z of zips) {
+      if (job.cancelado) break
+      const destino = path.join(/*turbopackIgnore: true*/ pasta, z.nome)
+      const zip = await criarZipComNomes(z.entradas, destino)
+      const mb = (zip.bytes / 1024 / 1024).toFixed(1)
+      try {
+        const existente = linhas.find((l) => l.name.trim() === z.linha)
+        const itemId = existente?.id ?? (await mc.criarItem(boardId, grupo.id, z.linha))
+        if (existente && nomesDeArquivos(existente.valores[cfg.monday.colunaArquivo]?.value).length) await mc.limparArquivos(boardId, itemId, cfg.monday.colunaArquivo)
+        await mc.anexar(itemId, cfg.monday.colunaArquivo, zip.caminho)
+        job.registrar({ arquivo: z.nome, fundo: `${z.entradas.length} arquivo(s), ${mb} MB`, status: "ANEXADO", detalhe: `"${z.linha}" em ${board} / ${grupo.title}`, destino })
+      } catch (e) {
+        job.registrar({ arquivo: z.nome, fundo: `${z.entradas.length} arquivo(s), ${mb} MB`, status: "ERRO", detalhe: e instanceof Error ? e.message : String(e), destino })
+      }
+    }
+  } finally {
+    invalidarStatusMonday(boardId)
+  }
+}

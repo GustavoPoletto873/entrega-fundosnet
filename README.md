@@ -1,0 +1,152 @@
+# Entrega Fundos.NET — relatórios trimestrais CVM
+
+Automação da entrega dos **Informes Trimestrais** (relatório de verificação de lastro) gerados no bate‑lastro:
+
+| Administradora | Canais | O que a ferramenta faz |
+|---|---|---|
+| ID, Limine, Azumi | **Fundos.NET** → **Monday** | Envio Simples → Informes Periódicos → Informe Trimestral, um fundo por vez; baixa o protocolo oficial e move o PDF para *Publicados*. Depois anexa o PDF publicado no item do fundo no board `<ADM>-EXT` |
+| Planner | **Monday** + **e‑mail** | Anexa cada PDF no item do fundo no board *PLANNER‑EXT 3° TRI de 2026* (ou zips "Parte N", `--zip`) e envia por e‑mail |
+| Ativa | **E‑mail** | Zips de até 18 MB por e‑mail (de lastro@denvercontabil.com.br) com a lista dos fundos no corpo |
+| Intra, Solis, Daycoval, QI Tech, RX | **Monday** | Board `<ADM>-EXT` configurado; anexa quando houver PDFs em `<ADM>\_Relatórios CVM` |
+
+No Monday (workspace *Auditoria de Lastro*), o PDF vai para a coluna *Anexo Relat. CVM* do item cujo **CNPJ** bate com o
+do nome do arquivo, no grupo do trimestre (`trimestre.grupoMonday`, ex.: "3° TRI 2026"). Itens que já têm um relatório
+não recebem outro.
+
+> Por que não o "Envio em Lote" do Fundos.NET? Ele só aceita XML de documentos **estruturados**; a lista de associações
+> não tem o Informe Trimestral de FIDC (é PDF livre). Converter o PDF em XML não seria aceito. A ferramenta automatiza o
+> Envio Simples em sequência, sem ninguém olhando.
+
+## Instalação
+
+```powershell
+npm install
+```
+
+Crie `.env.local` (ignorado pelo git):
+
+```
+FUNDOSNET_ID_USER=<cpf>
+FUNDOSNET_ID_PASS='<senha>'
+FUNDOSNET_LIMINE_AZUMI_USER=<cpf>
+FUNDOSNET_LIMINE_AZUMI_PASS='<senha>'
+MONDAY_TOKEN=<token>
+SMTP_PASS='<senha da caixa lastro@denvercontabil.com.br>'
+```
+
+Teste o login do e‑mail (não envia nada): `npm run cli -- email-teste`. Se o Microsoft 365 responder que o
+*SMTP AUTH* está desligado, o TI precisa habilitar "Authenticated SMTP" para a caixa lastro@ (ou trocamos para a API do
+Microsoft 365). Alternativa: `"transporte": "outlook"` na config, com o Outlook **clássico** configurado na máquina.
+
+Pastas, trimestre, data de referência, board/grupo do Monday e destinatários ficam em
+[config/administradoras.json](config/administradoras.json). **A cada trimestre** atualize `trimestre` (rótulo, `dataReferencia`
+MM/AAAA, `pastaBase`) e `monday.grupo`.
+
+O navegador usado é o Microsoft Edge já instalado no Windows.
+
+## Uso (interface)
+
+```powershell
+npm run dev          # ou: npm run build ; npm start
+```
+
+Abra **http://127.0.0.1:4310**. O servidor escuta só na própria máquina (ele guarda credenciais e faz entregas
+reais), e a API só aceita pedidos da própria página.
+
+- **Painel** — no topo, os números do trimestre (a enviar à CVM, protocolos a organizar, pendências de arquivo,
+  pacotes prontos). Cada administradora é uma linha com as etapas do fluxo (Envio CVM → Protocolos → Quadro interno
+  → Pacote EXT → E-mail), cada uma com ícone e estado, e **um botão com a próxima ação** ("Enviar 2 à CVM",
+  "Organizar 3", "Resolver 10 pendências", "Gerar pacote"…). Ações secundárias no menu "⋯"; pastas, pendências por
+  arquivo e histórico em "Detalhes". Quem precisa de ação aparece primeiro; administradoras sem relatórios ficam
+  recolhidas no fim.
+- **Ao vivo** — atualiza a cada 10 s. Para quem entrega na CVM, o "a enviar" é conferido no próprio
+  Fundos.NET (consulta HTTP leve, a cada ~30 s para o que segue pendente): o que um colega já entregou sai da contagem
+  e aparece como "já entregue — PDF ainda na pasta", com o botão *Organizar* (salva protocolo e move para Publicados,
+  sem enviar nada). Os boards do Monday são relidos a cada ~45 s.
+  *Simular* roda direto; *Executar* abre as opções (modo, limite, filtro) e, para envio real, pede `ENVIAR`.
+- **Execuções** — histórico; cada execução mostra progresso ao vivo, filtros por status (problemas primeiro), busca,
+  log e o `resultado.csv`.
+
+## Uso (linha de comando)
+
+Tudo roda em **simulação** por padrão: confere arquivos, CNPJs, duplicidades e o que já foi entregue, sem enviar nada.
+Envios reais exigem `--enviar` e confirmação digitando `ENVIAR`.
+
+```powershell
+npm run cli -- config                       # pastas, contagem de PDFs, credenciais
+npm run cli -- arquivos PLANNER             # PDFs encontrados e CNPJ lido de cada nome
+
+npm run cli -- fundosnet ID                 # simula: já enviado? formulário preenchido e validado pelo site
+npm run cli -- fundosnet ID --enviar        # envia de verdade (+ protocolo + move para Publicados)
+npm run cli -- fundosnet ID --enviar --limite 1   # primeiro envio supervisionado
+npm run cli -- protocolo ID 64780387000129  # gera o PDF do protocolo oficial de uma entrega já feita
+
+npm run cli -- monday PLANNER               # simula: casa PDFs × itens do grupo pelo CNPJ
+npm run cli -- monday PLANNER --enviar      # anexa no Monday
+
+npm run cli -- email PLANNER                # simula a divisão em e-mails
+npm run cli -- email PLANNER --rascunho     # gera .eml em data/jobs/.../emails para conferir (abre no Outlook)
+npm run cli -- email PLANNER --enviar --para lastro@denvercontabil.com.br --limite 3   # teste interno
+npm run cli -- email PLANNER --enviar       # envia para os destinatários da config
+```
+
+PDFs com o mesmo CNPJ em duas pastas ficam **fora** do e‑mail (status `DUPLICADO`) até alguém apagar a versão errada.
+
+Opções úteis: `--limite N`, `--filtro <trecho do nome ou CNPJ>`, `--pasta <outra pasta>`, `--visivel` (mostra o navegador).
+
+Cada execução grava em `data/jobs/<data>-<tipo>-<adm>/`: `resultado.csv` (abre no Excel), `log.txt` e prints de erro.
+
+### Status por arquivo
+
+| Status | Significado |
+|---|---|
+| `PRONTO` | Simulação ok — seria enviado/anexado |
+| `ENVIADO` / `ANEXADO` / `EMAIL` | Entregue |
+| `JA_ENVIADO` | O Fundos.NET já tem entrega dessa data de referência (mostra data e versão) |
+| `JA_ANEXADO` | O item do Monday já tem esse arquivo |
+| `SEM_CNPJ` | Nome do arquivo sem CNPJ de 14 dígitos — renomear |
+| `DUPLICADO` | Dois PDFs com o mesmo CNPJ (ex.: cópia `_1`, ou CNPJ errado num deles) — deixar só o certo |
+| `SEM_ITEM` | Nenhum item do Monday com esse CNPJ no grupo do trimestre |
+| `FUNDO_NAO_ENCONTRADO` | A conta do Fundos.NET não enxerga esse CNPJ |
+| `ERRO` | Ver detalhe e o print em `artefatos/` |
+
+## Pacote do trimestre (board EXT) e quadro interno
+
+**Pacote EXT** — em vez de um PDF por fundo no board da administradora, vão **dois zips** em linhas próprias do grupo
+do trimestre: `📦 Relatórios 3T2026` e `📦 Protocolos 3T2026`. Antes, a ferramenta monta no Drive, com nomes
+padronizados e em pastas separadas (os originais não são renomeados):
+
+```
+<ADM>\_Pacote 3T2026\Relatórios CVM\CVM_<CNPJ>_<NOME>_3° TRIMESTRE.pdf
+<ADM>\_Pacote 3T2026\Relatórios NIX\NIX_<CNPJ>_<NOME>_3° TRIMESTRE.pdf
+<ADM>\_Pacote 3T2026\Protocolos\<CNPJ>_Informes_Periódicos_-_Informe_Trimestral_09-2026.pdf
+```
+
+O botão **Gerar pacote** só libera quando não há PDF na pasta a enviar, todo publicado tem protocolo e não há CNPJ
+duplicado/sem CNPJ (o painel mostra o motivo do bloqueio). Gerar de novo substitui o zip anterior.
+
+**Quadro interno (Lastro 2026)** — por fundo (CNPJ + coluna "Cliente"), anexa o protocolo com o nome padrão na coluna
+*Protocolos*; quem já tem é pulado. Roda em seguida ao envio no Fundos.NET (opção marcada por padrão).
+
+Padrões de nome em `config/administradoras.json` → `nomes`; texto do trimestre em `trimestre.extenso`.
+
+## Protocolos
+
+Depois do envio, o Fundos.NET mostra o protocolo na própria página (bloco com o botão *Imprimir*). A ferramenta
+salva esse protocolo oficial em PDF direto na pasta de protocolos (ex.: `0.Protocolos\<FUNDO>_<CNPJ>.pdf`) — o mesmo
+"Imprimir → salvar PDF → mover para a pasta" que era feito à mão. O modo **Organizar** faz isso também para:
+
+- PDFs que outra pessoa já entregou e que continuam na pasta de origem (protocolo + mover para Publicados);
+- PDFs em Publicados sem protocolo identificável (por CNPJ no nome ou pelo nome do fundo).
+
+O painel mostra "X de Y publicados com protocolo" por administradora.
+
+## Salvaguardas
+
+- Antes de enviar, o nome do fundo no arquivo é comparado com o nome que o Fundos.NET tem para o CNPJ; se não houver
+  nenhuma palavra em comum, **o envio daquele PDF é bloqueado** (evita entregar o relatório no fundo errado por CNPJ trocado).
+
+- Antes de cada envio a ferramenta consulta *Documentos Enviados*; o próprio Fundos.NET também bloqueia uma segunda entrega
+  da mesma data de referência — seguro mesmo com alguém enviando manualmente com a mesma conta ao mesmo tempo.
+- Depois de enviar, só marca `ENVIADO` se a entrega aparecer em *Documentos Enviados*.
+- PDFs nunca são sobrescritos ao mover; protocolos com nome repetido ganham sufixo `(2)`.

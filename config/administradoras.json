@@ -1,0 +1,169 @@
+{
+  "trimestre": {
+    "rotulo": "3T2026",
+    "extenso": "3° TRIMESTRE",
+    "dataReferencia": "09/2026",
+    "grupoMonday": "3° TRI 2026",
+    "pastaBase": "G:\\Drives compartilhados\\Auditoria de Lastro – 2º Semestre – 2026\\3T2026"
+  },
+  "fundosnet": {
+    "navegador": "msedge",
+    "categoria": "^Informes Peri[oó]dicos$",
+    "tipo": "^Informe Trimestral$",
+    "pausaEntreEnviosMs": 1500
+  },
+  "nomes": {
+    "protocolo": "{cnpj}_Informes_Periódicos_-_Informe_Trimestral_{ref}.pdf",
+    "relatorio": "CVM_{cnpj}_{nome}_{trimestre}.pdf",
+    "nix": "NIX_{cnpj}_{nome}_{trimestre}.pdf",
+    "pastaPacote": "_Pacote {rotulo}"
+  },
+  "monday": {
+    "workspaceId": 12659918,
+    "colunaCnpj": "text_mky8eea4",
+    "colunaArquivo": "file_mky8y9d7",
+    "interno": {
+      "boardId": 18383318194,
+      "grupo": "3° TRIMESTRE 2026",
+      "colunaCnpj": "text_mm133k0n",
+      "colunaCliente": "color_mky2r9sq",
+      "colunaProtocolo": "file_mky8e4wq",
+      "colunaRelatorio": "file_mm92e7qy"
+    }
+  },
+  "email": {
+    "remetente": "lastro@denvercontabil.com.br",
+    "transporte": "smtp",
+    "smtp": { "host": "smtp.office365.com", "porta": 587 },
+    "maxMbPorEmail": 18
+  },
+  "administradoras": [
+    {
+      "id": "ID",
+      "nome": "ID Corretora",
+      "canais": ["fundosnet", "interno", "pacote"],
+      "contaFundosnet": "ID",
+      "clienteInterno": "ID",
+      "monday": { "boardId": 18383319252, "pastas": ["ID\\_Relatórios CVM\\0.Publicados"] },
+      "pastas": {
+        "raiz": "ID",
+        "origem": ["ID\\_Relatórios CVM\\_CVM\\pdfs convertidos", "ID\\_Relatórios CVM\\RESTANTES"],
+        "publicados": "ID\\_Relatórios CVM\\0.Publicados",
+        "protocolos": "ID\\_Relatórios CVM\\0.Protocolos",
+        "nix": ["ID\\_Relatórios NIX\\NIX", "ID\\_Relatórios NIX\\FIC FIDC\\NIX"]
+      }
+    },
+    {
+      "id": "LIMINE",
+      "nome": "Limine",
+      "canais": ["fundosnet", "interno", "pacote"],
+      "contaFundosnet": "LIMINE_AZUMI",
+      "clienteInterno": "LIMINE",
+      "monday": { "boardId": 18399301202, "pastas": ["LIMINE\\_CVM\\_publicados"] },
+      "pastas": {
+        "raiz": "LIMINE",
+        "origem": ["LIMINE\\_CVM"],
+        "publicados": "LIMINE\\_CVM\\_publicados",
+        "protocolos": "LIMINE\\_CVM\\_protocolos"
+      }
+    },
+    {
+      "id": "AZUMI",
+      "nome": "Azumi",
+      "canais": ["fundosnet", "interno", "pacote"],
+      "contaFundosnet": "LIMINE_AZUMI",
+      "clienteInterno": "AZUMI",
+      "monday": { "boardId": 18390635049, "pastas": ["AZUMI\\_Relatórios CVM\\()Publicados"] },
+      "pastas": {
+        "raiz": "AZUMI",
+        "origem": [
+          "AZUMI\\_Relatórios CVM\\CVM\\COM DC",
+          "AZUMI\\_Relatórios CVM\\CVM\\Sem movimentação",
+          "AZUMI\\_Relatórios CVM\\CVM\\FIC FIDC",
+          "AZUMI\\_Relatórios CVM\\CVM PENDENTES\\CVM"
+        ],
+        "publicados": "AZUMI\\_Relatórios CVM\\()Publicados",
+        "protocolos": "AZUMI\\_Relatórios CVM\\0.Protocolos Renomeados USAR ESSE",
+        "nix": ["AZUMI\\RELATORIOS\\NIX"]
+      }
+    },
+    {
+      "id": "PLANNER",
+      "nome": "Planner",
+      "canais": ["interno", "pacote", "email"],
+      "clienteInterno": "PLANNER",
+      "monday": { "boardId": 18436310254 },
+      "pastas": {
+        "raiz": "PLANNER",
+        "origem": [
+          "PLANNER\\Relatórios CVM\\PARTE 1",
+          "PLANNER\\Relatórios CVM\\PARTE 2",
+          "PLANNER\\Relatórios CVM\\PARTE 3",
+          "PLANNER\\Relatórios CVM\\PARTE 4",
+          "PLANNER\\Relatórios CVM\\Sem movimentação"
+        ]
+      },
+      "email": {
+        "para": ["acmsilva@planner.com.br", "rbmenezes@planner.com.br", "auditorialastro@planner.com.br", "ejsilva@planner.com.br"],
+        "cc": [],
+        "assunto": "Relatórios CVM — Informe Trimestral {trimestre} — {nome} ({parte}/{partes})",
+        "corpo": "Prezados,<br><br>Seguem anexos os relatórios trimestrais CVM (Informe Trimestral) referentes a {ref} — e-mail {parte} de {partes}, com {qtdArquivos} fundo(s):<br>{lista}<br>Atenciosamente,"
+      }
+    },
+    {
+      "id": "ATIVA",
+      "nome": "Ativa",
+      "canais": ["email"],
+      "pastas": {
+        "raiz": "ATIVA",
+        "origem": ["ATIVA\\Relatórios CVM"]
+      },
+      "email": {
+        "para": ["adm.fiduciaria@ativainvestimentos.com.br", "eduardo.almeida@ativainvestimentos.com.br"],
+        "cc": [],
+        "assunto": "Relatórios CVM — Informe Trimestral {trimestre} — {nome} ({parte}/{partes})",
+        "corpo": "Prezados,<br><br>Seguem anexos os relatórios trimestrais CVM (Informe Trimestral) referentes a {ref} — e-mail {parte} de {partes}, com {qtdArquivos} fundo(s):<br>{lista}<br>Atenciosamente,"
+      }
+    },
+    {
+      "id": "INTRA",
+      "nome": "Intra",
+      "canais": ["pacote"],
+      "clienteInterno": "INTRA",
+      "monday": { "boardId": 18393995551 },
+      "pastas": { "raiz": "INTRA", "origem": ["INTRA\\_Relatórios CVM"], "nix": ["INTRA\\_Relatórios NIX", "INTRA\\algarve\\NIX"] }
+    },
+    {
+      "id": "SOLIS",
+      "nome": "Solis",
+      "canais": ["pacote"],
+      "clienteInterno": "SOLIS",
+      "monday": { "boardId": 18421045500 },
+      "pastas": { "raiz": "SOLIS", "origem": ["SOLIS\\_Relatórios CVM"] }
+    },
+    {
+      "id": "DAYCOVAL",
+      "nome": "Daycoval",
+      "canais": ["pacote"],
+      "clienteInterno": "DAYCOVAL",
+      "monday": { "boardId": 18439522583 },
+      "pastas": { "raiz": "DAYCOVAL", "origem": ["DAYCOVAL\\_Relatórios CVM"] }
+    },
+    {
+      "id": "QITECH",
+      "nome": "QI Tech",
+      "canais": ["pacote"],
+      "clienteInterno": "QI TECH",
+      "monday": { "boardId": 18393897464 },
+      "pastas": { "raiz": "QI TECH", "origem": ["QI TECH\\_Relatórios CVM"] }
+    },
+    {
+      "id": "RX",
+      "nome": "RX Asset (Bluewave)",
+      "canais": ["pacote"],
+      "clienteInterno": "RX ASSET (BLUEWAVE)",
+      "monday": { "boardId": 18419183100 },
+      "pastas": { "raiz": "RX ASSET", "origem": ["RX ASSET\\_Relatórios CVM"], "nix": ["RX ASSET\\_Nix"] }
+    }
+  ]
+}
