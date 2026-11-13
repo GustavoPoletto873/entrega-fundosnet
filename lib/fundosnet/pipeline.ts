@@ -1,6 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
-import { listarPdfs, moverSemSobrescrever, caminhoLivre, acharPdfComCnpj, type ArquivoCvm } from "../arquivos"
+import { arquivosDaAdministradora, moverSemSobrescrever, caminhoLivre, acharPdfComCnpj, type ArquivoCvm } from "../arquivos"
 import { nomeProtocoloPadrao, resolverPasta, type AdministradoraCfg, type Config } from "../config"
 import type { Job } from "../jobs"
 import { loadSecrets } from "../secrets"
@@ -31,9 +31,8 @@ export type OpcoesFnet = {
 
 const LIMITE_KB = 5000
 
-export function arquivosDaAdministradora(cfg: Config, adm: AdministradoraCfg, pastas?: string[]): ArquivoCvm[] {
-  return (pastas ?? adm.pastas.origem).flatMap((p) => listarPdfs(resolverPasta(cfg, p)))
-}
+// mantido aqui por compatibilidade (CLI); a implementação mora em ../arquivos
+export { arquivosDaAdministradora }
 
 export async function executarFundosNet(cfg: Config, adm: AdministradoraCfg, opts: OpcoesFnet, job: Job) {
   if (!adm.canais.includes("fundosnet")) throw new Error(`${adm.nome} não é entregue pelo Fundos.NET (canais: ${adm.canais.join(", ")})`)

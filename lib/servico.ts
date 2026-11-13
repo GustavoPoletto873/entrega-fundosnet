@@ -4,14 +4,15 @@ import path from "node:path"
 import { administradora, carregarConfig, grupoMonday, pastasMonday, resolverPasta, type Canal, type Config } from "./config"
 import { comCacheDeListagem, listagemEmCache, listarPdfs } from "./arquivos"
 import { conferirProtocolos } from "./protocolos"
-import { executarFundosNet, type ModoFnet } from "./fundosnet/pipeline"
+import type { ModoFnet } from "./fundosnet/pipeline"
 import { situacaoFundosnet, type SituacaoFnet } from "./fundosnet/consulta"
 import { executarMonday, statusMonday, type StatusBoard } from "./monday"
 import { executarInterno, statusInterno, type StatusInternoCliente } from "./interno"
 import { executarPacote, resumoPacote, type ResumoPacote } from "./pacote"
-import { executarEmail, type ModoEmail } from "./email"
+import type { ModoEmail } from "./email"
 import { iniciarJob, jobsAtivos, listarHistorico, type Job, type JobResumo } from "./jobs"
 import { loadSecrets } from "./secrets"
+import { naVercel } from "./rede"
 
 export type TipoExecucao = Canal
 
@@ -33,6 +34,13 @@ export type PedidoExecucao = {
 
 export class ErroPedido extends Error {}
 
+/*
+ * Pipelines pesados (Playwright, nodemailer) são carregados só quando uma execução começa.
+ * Assim o painel e o diagnóstico não dependem deles para subir — na Vercel o Playwright nem roda.
+ */
+const pipelineFnet = () => import("./fundosnet/pipeline")
+const pipelineEmail = () => import("./email")
+
 const MODOS: Record<TipoExecucao, string[]> = {
   fundosnet: ["simular", "organizar", "enviar"],
   interno: ["simular", "enviar"],
@@ -48,6 +56,8 @@ export function iniciarExecucao(p: PedidoExecucao): Job {
   if (!MODOS[p.tipo].includes(p.modo)) throw new ErroPedido(`Modo inválido para ${p.tipo}: ${p.modo}`)
   if (!adm.canais.includes(p.tipo)) throw new ErroPedido(`${adm.nome} não usa ${p.tipo}`)
   if (p.modo === "enviar" && p.confirmacao !== "ENVIAR") throw new ErroPedido("Envio real exige digitar ENVIAR para confirmar")
+  // na Vercel não há Drive (G:) nem navegador para o Fundos.NET: execuções ficam no app do computador por enquanto
+  if (naVercel()) throw new ErroPedido("Execuções rodam só no app do computador por enquanto — a versão publicada ainda não lê o Drive nem abre o Fundos.NET.")
 
   for (const j of jobsAtivos.values()) {
     if (j.status !== "rodando") continue
@@ -62,6 +72,7 @@ export function iniciarExecucao(p: PedidoExecucao): Job {
       const modo = p.modo as ModoFnet
       const encadear = modo !== "simular" && !!p.encadearMonday && adm.canais.includes("interno")
       return iniciarJob("fundosnet", adm.id, modo, async (job) => {
+        const { executarFundosNet } = await pipelineFnet()
         await executarFundosNet(cfg, adm, { modo, limite, filtro, visivel: !!p.visivel, organizarJaEnviados: !!p.organizar }, job)
         if (encadear && !job.cancelado) {
           // protocolos novos vão para o quadro interno; quem já tem é pulado
@@ -89,7 +100,7 @@ export function iniciarExecucao(p: PedidoExecucao): Job {
     }
     case "email": {
       const modo = p.modo as ModoEmail
-      return iniciarJob("email", adm.id, modo, (job) => executarEmail(cfg, adm, { modo, limite, filtro }, job)).job
+      return iniciarJob("email", adm.id, modo, async (job) => (await pipelineEmail()).executarEmail(cfg, adm, { modo, limite, filtro }, job)).job
     }
   }
 }
@@ -124,6 +135,8 @@ export type AdmPainel = {
 }
 
 export type Painel = {
+  /** true = versão publicada (Vercel): sem Drive local e sem execuções */
+  nuvem: boolean
   trimestre: { rotulo: string; dataReferencia: string; grupoMonday: string; pastaBase: string; baseExiste: boolean }
   monday: { token: boolean; workspaceId?: number }
   email: { remetente: string; transporte: string; senha: boolean }
@@ -206,6 +219,7 @@ async function montarPainelInterno(forcarMonday: boolean): Promise<Painel> {
     }
   })
   return {
+    nuvem: naVercel(),
     trimestre: { ...cfg.trimestre, baseExiste: fs.existsSync(cfg.trimestre.pastaBase) },
     monday: { token: !!sec.raw.MONDAY_TOKEN, workspaceId: cfg.monday.workspaceId },
     email: { remetente: cfg.email.remetente, transporte: cfg.email.transporte, senha: !!sec.raw.SMTP_PASS },

@@ -4,6 +4,7 @@ import { loadSecrets } from "@/lib/secrets"
 import { ConsultaFnet } from "@/lib/fundosnet/consulta"
 import { MondayClient } from "@/lib/monday"
 import { naVercel } from "@/lib/rede"
+import { erroJson } from "@/lib/api"
 
 /**
  * Diagnóstico do ambiente — principalmente para o app publicado na Vercel:
@@ -23,6 +24,14 @@ async function medir<T>(fn: () => Promise<T>) {
 }
 
 export async function GET() {
+  try {
+    return await diagnosticar()
+  } catch (e) {
+    return erroJson(e)
+  }
+}
+
+async function diagnosticar() {
   const cfg = carregarConfig()
   const sec = loadSecrets()
 

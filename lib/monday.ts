@@ -1,6 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
-import { soDigitos, formatarCnpj } from "./fundosnet/client"
+// comum (sem Playwright): este módulo é usado pelo painel, que também roda na Vercel
+import { soDigitos, formatarCnpj } from "./fundosnet/comum"
 import { listarPdfs, type ArquivoCvm } from "./arquivos"
 import { grupoMonday, pastasMonday, resolverPasta, type AdministradoraCfg, type Config } from "./config"
 import type { Job } from "./jobs"

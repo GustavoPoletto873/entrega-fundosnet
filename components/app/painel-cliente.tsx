@@ -100,7 +100,12 @@ export function PainelCliente() {
       </header>
 
       {erro && <Aviso tom="erro">Não foi possível carregar o painel: {erro}</Aviso>}
-      {painel && !painel.trimestre.baseExiste && (
+      {painel?.nuvem && (
+        <Aviso tom="info">
+          Versão publicada: o Drive e as execuções ainda ficam no app do computador. Aqui aparece só a situação dos quadros do Monday.
+        </Aviso>
+      )}
+      {painel && !painel.nuvem && !painel.trimestre.baseExiste && (
         <Aviso tom="aviso">
           A pasta do trimestre não foi encontrada: <span className="font-mono">{painel.trimestre.pastaBase}</span>. O Google Drive está conectado?
         </Aviso>
@@ -611,9 +616,15 @@ function Secao({ titulo, contagem, vazio, children }: { titulo: string; contagem
   )
 }
 
-function Aviso({ tom, children }: { tom: "erro" | "aviso"; children: React.ReactNode }) {
+const TOM_AVISO = {
+  erro: "border-erro/30 bg-erro/5 text-erro",
+  aviso: "border-aviso/30 bg-aviso/5 text-aviso",
+  info: "border-info/30 bg-info/5 text-info",
+}
+
+function Aviso({ tom, children }: { tom: keyof typeof TOM_AVISO; children: React.ReactNode }) {
   return (
-    <div className={cn("rounded-lg border px-4 py-3 text-sm", tom === "erro" ? "border-erro/30 bg-erro/5 text-erro" : "border-aviso/30 bg-aviso/5 text-aviso")}>
+    <div className={cn("rounded-lg border px-4 py-3 text-sm", TOM_AVISO[tom])}>
       {children}
     </div>
   )

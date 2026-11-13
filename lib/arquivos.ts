@@ -1,6 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { AsyncLocalStorage } from "node:async_hooks"
+import { resolverPasta, type AdministradoraCfg, type Config } from "./config"
 
 export type ArquivoCvm = {
   arquivo: string
@@ -73,6 +74,11 @@ export function listarPdfs(pasta: string, grupo = path.basename(pasta)): Arquivo
       })
       .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"))
   })
+}
+
+/** PDFs das pastas de origem da administradora (ou das pastas informadas). */
+export function arquivosDaAdministradora(cfg: Config, adm: AdministradoraCfg, pastas?: string[]): ArquivoCvm[] {
+  return (pastas ?? adm.pastas.origem).flatMap((p) => listarPdfs(resolverPasta(cfg, p)))
 }
 
 /** Move um arquivo para a pasta destino sem sobrescrever (acrescenta " (2)", " (3)"...). */

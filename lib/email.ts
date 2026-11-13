@@ -3,12 +3,11 @@ import path from "node:path"
 import { spawn } from "node:child_process"
 import nodemailer from "nodemailer"
 import MailComposer from "nodemailer/lib/mail-composer"
-import { arquivosDaAdministradora } from "./fundosnet/pipeline"
+import { arquivosDaAdministradora, nomeSeguro } from "./arquivos"
 import { preencher, RAIZ, type AdministradoraCfg, type Config } from "./config"
 import type { Job } from "./jobs"
 import { loadSecrets } from "./secrets"
 import { criarZip, dividirEmLotes } from "./zip"
-import { nomeSeguro } from "./arquivos"
 
 /**
  * simular  — só planeja (quais PDFs em qual e-mail)

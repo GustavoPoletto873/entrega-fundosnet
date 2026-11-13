@@ -1,13 +1,19 @@
 import fs from "node:fs"
 import path from "node:path"
-import archiver from "archiver"
+import type { Archiver } from "archiver"
+
+/** archiver só é carregado quando um zip é de fato criado (o painel na Vercel não precisa dele). */
+async function novoZip(): Promise<Archiver> {
+  const { default: archiver } = await import("archiver")
+  return archiver("zip", { zlib: { level: 6 } })
+}
 
 /** Cria um .zip com os arquivos dentro de uma pasta raiz (igual aos zips "Parte1/..." do Monday). */
 export async function criarZip(arquivos: string[], destino: string, pastaRaiz?: string): Promise<{ caminho: string; bytes: number }> {
   fs.mkdirSync(path.dirname(destino), { recursive: true })
+  const zip = await novoZip()
   await new Promise<void>((resolve, reject) => {
     const out = fs.createWriteStream(destino)
-    const zip = archiver("zip", { zlib: { level: 6 } })
     out.on("close", () => resolve())
     out.on("error", reject)
     zip.on("error", reject)
@@ -22,9 +28,9 @@ export async function criarZip(arquivos: string[], destino: string, pastaRaiz?: 
 /** Cria um .zip escolhendo o caminho de cada arquivo dentro do zip (ex.: "Protocolos/<nome padrão>.pdf"). */
 export async function criarZipComNomes(entradas: { origem: string; nomeNoZip: string }[], destino: string): Promise<{ caminho: string; bytes: number }> {
   fs.mkdirSync(path.dirname(destino), { recursive: true })
+  const zip = await novoZip()
   await new Promise<void>((resolve, reject) => {
     const out = fs.createWriteStream(destino)
-    const zip = archiver("zip", { zlib: { level: 6 } })
     out.on("close", () => resolve())
     out.on("error", reject)
     zip.on("error", reject)
