@@ -67,6 +67,28 @@ reais), e a API só aceita pedidos da própria página.
 - **Execuções** — histórico; cada execução mostra progresso ao vivo, filtros por status (problemas primeiro), busca,
   log e o `resultado.csv`.
 
+## App publicado (Vercel)
+
+**https://entrega-fundosnet.vercel.app** — mesmo painel, no padrão do Bate-carteira: só abre na rede do escritório
+(`LASTRO_IPS_PERMITIDOS`; ou chave `LASTRO_CHAVE_ACESSO`) e usa o **Google Drive do computador de quem está usando**.
+
+- **Navegador**: Chrome ou Edge, no computador que tem o Google Drive (G:). Na primeira vez, o painel pede para
+  **escolher a pasta do trimestre** (ex.: `G:\Drives compartilhados\Auditoria de Lastro – 2º Semestre – 2026\3T2026`);
+  depois o navegador só pede para *permitir acesso* a cada vez que é aberto.
+- O navegador lê só as pastas que a config usa (nomes de arquivo) e manda esse retrato ao servidor, que monta o painel e
+  o plano de cada execução. As execuções **rodam na aba**: cada PDF é lido do Drive e enviado à rota da ação; o que volta
+  (protocolo, mover para Publicados, zips) é gravado no Drive pelo próprio navegador. **Mantenha a aba aberta** até
+  terminar (dá para navegar pelo app; fechar a aba interrompe — o navegador avisa).
+- Fundos.NET: o servidor usa um Chromium próprio (`@sparticuz/chromium`), uma requisição por fundo, sessão reaproveitada.
+  Simular, Organizar e Enviar funcionam como no computador.
+- Quadro interno e Pacote EXT: iguais ao computador; os zips do pacote são gerados no navegador.
+- **Arquivos acima de 4 MB** (os zips do pacote, PDFs grandes) não cabem numa requisição da Vercel: vão pelo
+  **Vercel Blob** (privado, apagado logo após o uso). Para habilitar: Vercel → projeto → *Storage* → *Create* → *Blob* →
+  conectar ao projeto (cria `BLOB_READ_WRITE_TOKEN`) → *Redeploy*.
+- E-mail e "Monday por fundo" continuam só no app do computador.
+- O histórico de execuções do app publicado fica no navegador que as rodou.
+- `/api/diagnostico` mostra o IP de saída, logins (Fundos.NET, Monday) e, com `?chromium=1`, testa o Chromium do servidor.
+
 ## Uso (linha de comando)
 
 Tudo roda em **simulação** por padrão: confere arquivos, CNPJs, duplicidades e o que já foi entregue, sem enviar nada.
