@@ -96,12 +96,61 @@
   --sidebar-ring: oklch(0.62 0 0);
 }
 
+/* Personalização (components/app/tema): o tema escolhido define --pagina-fundo e --cartao-fundo (cor ou gradiente). */
+@utility cartao {
+  background: var(--cartao-fundo, linear-gradient(var(--card), var(--card)));
+}
+
+/* container com cor do lado oposto do tema (ex.: escuro no tema Claro): texto, bordas e status de dentro acompanham */
+html[data-cartao] .cartao {
+  --background: var(--c-background);
+  --foreground: var(--c-foreground);
+  --card-foreground: var(--c-card-foreground);
+  --muted-foreground: var(--c-muted-foreground);
+  --border: var(--c-border);
+  --input: var(--c-input);
+  --muted: var(--c-muted);
+  --accent: var(--c-accent);
+  --secondary: var(--c-secondary);
+  --secondary-foreground: var(--c-secondary-foreground);
+  --ok: var(--c-ok);
+  --aviso: var(--c-aviso);
+  --erro: var(--c-erro);
+  --info: var(--c-info);
+  color: var(--foreground);
+}
+
+/* xadrez atrás de cores com transparência */
+@utility xadrez {
+  background-color: #c9c9c9;
+  background-image: repeating-conic-gradient(#8f8f8f 0 25%, transparent 0 50%);
+  background-size: 8px 8px;
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
   }
   body {
     @apply bg-background text-foreground;
+    background: var(--pagina-fundo, var(--background));
+    background-attachment: fixed;
+  }
+  /* só durante a troca de tema: as cores mudam suavemente */
+  html.tema-transicao,
+  html.tema-transicao *,
+  html.tema-transicao *::before,
+  html.tema-transicao *::after {
+    transition:
+      background-color 0.3s ease,
+      border-color 0.3s ease,
+      color 0.2s ease,
+      fill 0.2s ease !important;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html.tema-transicao * {
+      transition: none !important;
+    }
   }
   button:not(:disabled), [role="button"]:not(:disabled) {
     cursor: pointer;

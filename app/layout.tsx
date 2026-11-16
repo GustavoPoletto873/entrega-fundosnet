@@ -1,7 +1,8 @@
 import type { Metadata } from "next"
 import { Geist, Geist_Mono, Instrument_Serif } from "next/font/google"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import { Toaster } from "@/components/ui/sonner"
+import { ToasterTema } from "@/components/app/tema/toaster-tema"
+import { SCRIPT_TEMA } from "@/lib/tema/tema"
 import "./globals.css"
 
 const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] })
@@ -20,13 +21,19 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
+    // suppressHydrationWarning: o script abaixo aplica o tema salvo em <html> antes do React hidratar
     <html
       lang="pt-BR"
       className={`dark ${geistSans.variable} ${geistMono.variable} ${instrumentSerif.variable} h-full antialiased`}
+      suppressHydrationWarning
     >
-      <body className="flex min-h-full flex-col bg-background text-foreground">
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: SCRIPT_TEMA }} />
+      </head>
+      {/* sem bg-background: o fundo vem de --pagina-fundo (globals.css), que pode ser um gradiente */}
+      <body className="flex min-h-full flex-col text-foreground">
         <TooltipProvider>{children}</TooltipProvider>
-        <Toaster theme="dark" position="bottom-right" />
+        <ToasterTema />
       </body>
     </html>
   )

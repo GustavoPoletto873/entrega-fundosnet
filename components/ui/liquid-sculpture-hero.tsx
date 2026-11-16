@@ -38,6 +38,10 @@ interface EngineOptions {
   imgBg: [number, number, number] | null
   /** 0 – 2: how much the whole sculpture flows while the cursor is over it */
   liquid: number
+  /** custom tint: paints a canvas (any size/aspect) that recolors the sculpture; null = original colours */
+  tint: ((ctx: CanvasRenderingContext2D, w: number, h: number) => void) | null
+  /** 0 – 1: how much of the tint replaces the original colour */
+  tintMix: number
 }
 
 function clamp(v: number, a: number, b: number) {
@@ -218,6 +222,17 @@ uniform float uStreak;
 uniform float uIntroVis;
 uniform float uRest;
 uniform vec3 uTint;
+uniform sampler2D uGrad;
+uniform float uMix;
+// custom tint (solid or gradient texture over the sculpture's box); keeps the shading
+vec3 recolor(vec3 c, vec2 uv){
+  if(uMix <= 0.0) return c;
+  vec4 g = texture(uGrad, clamp(uv, 0.0, 1.0));
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  vec3 t = g.rgb * smoothstep(0.0, 0.9, l) * 1.3;
+  t = mix(t, vec3(1.0), smoothstep(0.78, 1.0, l) * 0.35);
+  return mix(c, min(t, vec3(1.0)), uMix * g.a);
+}
 out vec2 vLocal;
 out float vHalfLen;
 out float vR;
@@ -255,7 +270,7 @@ void main(){
   vLocal = lc;
   vHalfLen = len*0.5;
   vR = r;
-  vec3 col = cl.rgb*uTint;
+  vec3 col = recolor(cl.rgb*uTint, hm.xy);
   // fast material catches the light, like liquid metal
   float glint = smoothstep(2.0, 16.0, sp);
   col = mix(col, min(col*1.18 + vec3(0.07,0.075,0.085), vec3(1.0)), glint*0.75);
@@ -298,6 +313,18 @@ uniform float uDpr;
 uniform vec4 uRect;
 uniform vec3 uBg;
 uniform vec3 uImgBg;
+uniform sampler2D uGrad;
+uniform float uMix;
+// custom tint (solid or gradient texture over the sculpture's box); keeps the shading
+vec3 recolor(vec3 c, vec2 uv){
+  if(uMix <= 0.0) return c;
+  vec4 g = texture(uGrad, clamp(uv, 0.0, 1.0));
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  vec3 t = g.rgb * smoothstep(0.0, 0.9, l) * 1.3;
+  t = mix(t, vec3(1.0), smoothstep(0.78, 1.0, l) * 0.35);
+  return mix(c, min(t, vec3(1.0)), uMix * g.a);
+}
+
 uniform vec2 uMouse;
 uniform float uPresence;
 uniform float uRadius;
@@ -331,6 +358,7 @@ void main(){
   float E = energyAt(rp, uMouse, uRadius, uPresence, fl.b);
   float show = (1.0 - max(E, uRest))*uIntroVis;
   vec3 mat = uAlphaMode > 0.5 ? col : col*(uBg/max(uImgBg, vec3(0.001)));
+  mat = recolor(mat, suv);
   // premultiplied: empty areas stay transparent so the page (and the backdrop word) shows through
   float A = k*show;
   o = vec4(mat*A, A);
@@ -397,6 +425,8 @@ class LiquidEngine {
   private quad!: WebGLBuffer
 
   private imgTex: WebGLTexture | null = null
+  private gradTex: WebGLTexture | null = null
+  private gradDirty = true
   private flowTex: WebGLTexture[] = []
   private flowFb: WebGLFramebuffer[] = []
   private flowW = 256
@@ -575,6 +605,7 @@ class LiquidEngine {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
     this.buildParticles(img)
+    this.gradDirty = true
     this.ready = true
     if (this.opts.intro && !this.opts.reducedMotion) this.startIntro()
     this.wake()
@@ -697,6 +728,7 @@ class LiquidEngine {
     const rebuild =
       (o.density !== undefined && o.density !== this.opts.density) ||
       (o.imgBg !== undefined && String(o.imgBg) !== String(this.opts.imgBg))
+    if (o.tint !== undefined && o.tint !== this.opts.tint) this.gradDirty = true
     this.opts = { ...this.opts, ...o }
     if (rebuild && this.ready && this.lastImage) {
       try {
@@ -954,6 +986,12 @@ class LiquidEngine {
     gl.uniform1f(I.u.uIntroVis, introVis)
     gl.uniform1f(I.u.uRest, rest)
     gl.uniform1f(I.u.uAlphaMode, this.alphaMode ? 1 : 0)
+    if (this.gradDirty) this.uploadTint()
+    const mix = this.gradTex && o.tint ? clamp(o.tintMix, 0, 1) : 0
+    gl.activeTexture(gl.TEXTURE2)
+    gl.bindTexture(gl.TEXTURE_2D, this.gradTex)
+    gl.uniform1i(I.u.uGrad, 2)
+    gl.uniform1f(I.u.uMix, mix)
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
 
     // particles are invisible at rest in "image" mode: skip them entirely
@@ -975,6 +1013,10 @@ class LiquidEngine {
     gl.activeTexture(gl.TEXTURE3)
     gl.bindTexture(gl.TEXTURE_2D, this.flowTex[this.flowIdx])
     gl.uniform1i(P.u.uFlow, 3)
+    gl.activeTexture(gl.TEXTURE4)
+    gl.bindTexture(gl.TEXTURE_2D, this.gradTex)
+    gl.uniform1i(P.u.uGrad, 4)
+    gl.uniform1f(P.u.uMix, mix)
     gl.uniform1i(P.u.uTexW, TEX_W)
     gl.uniform4f(P.u.uRect, r.x, r.y, r.w, r.h)
     gl.uniform2f(P.u.uRes, this.cssW, this.cssH)
@@ -993,6 +1035,30 @@ class LiquidEngine {
     else gl.uniform3f(P.u.uTint, br / Math.max(ir, 0.001), bg / Math.max(ig, 0.001), bb / Math.max(ib, 0.001))
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.n)
     gl.disable(gl.BLEND)
+  }
+
+  /** Paints the tint at the sculpture's aspect and uploads it (texture unit shared by both passes). */
+  private uploadTint() {
+    this.gradDirty = false
+    const gl = this.gl
+    if (!this.opts.tint) return
+    const w = 256
+    const h = Math.max(16, Math.round(w / this.aspect))
+    const c = document.createElement("canvas")
+    c.width = w
+    c.height = h
+    const ctx = c.getContext("2d")
+    if (!ctx) return
+    this.opts.tint(ctx, w, h)
+    if (!this.gradTex) this.gradTex = gl.createTexture()
+    gl.bindTexture(gl.TEXTURE_2D, this.gradTex)
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
   }
 
   destroy() {
@@ -1103,6 +1169,12 @@ export interface SculptureHeroProps {
   height?: string
   /** Giant faint word behind the sculpture. Empty to hide. */
   backdropText?: string
+  /** colour of the big backdrop word (default: 5% of the text colour) */
+  backdropColor?: string
+  /** recolours the sculpture: paints a canvas of any size (solid, gradient…) mapped over it */
+  tint?: ((ctx: CanvasRenderingContext2D, w: number, h: number) => void) | null
+  /** 0 – 1: strength of the tint */
+  tintMix?: number
   showCredit?: boolean
   className?: string
   style?: React.CSSProperties
@@ -1194,7 +1266,7 @@ const CSS = `
 .sh-root[data-swap="1"] .sh-canvas{opacity:0;transition-duration:.25s}
 .sh-root[data-swap="1"] .sh-fallback{opacity:0;transition-duration:.25s}
 .sh-backdrop{position:absolute;left:50%;z-index:0;transform:translate(-50%,-50%);white-space:nowrap;pointer-events:none;user-select:none;
-  font-family:var(--sh-head);font-weight:600;letter-spacing:-.06em;line-height:.8;color:color-mix(in srgb,var(--sh-fg) 5%,transparent)}
+  font-family:var(--sh-head);font-weight:600;letter-spacing:-.06em;line-height:.8;color:var(--sh-word,color-mix(in srgb,var(--sh-fg) 5%,transparent))}
 .sh-nav{position:relative;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:24px;
   padding:26px clamp(20px,3.2cqw,48px) 0}
 .sh-brand{font-family:var(--sh-head);font-weight:600;font-size:17px;letter-spacing:-.02em;color:inherit;text-decoration:none}
@@ -1375,6 +1447,9 @@ export default function SculptureHero(props: SculptureHeroProps) {
     intro = false,
     height = "100svh",
     backdropText = "forma",
+    backdropColor,
+    tint = null,
+    tintMix = 0.85,
     showCredit = true,
     className,
     style,
@@ -1439,6 +1514,8 @@ export default function SculptureHero(props: SculptureHeroProps) {
     reducedMotion: rm,
     bg: bgRgb,
     imgBg: imgBgRgb,
+    tint,
+    tintMix,
   })
   const optsRef = React.useRef(engineOpts)
   optsRef.current = engineOpts
@@ -1629,7 +1706,7 @@ export default function SculptureHero(props: SculptureHeroProps) {
     if (!e) return
     const rm = window.matchMedia("(prefers-reduced-motion: reduce)").matches
     e.setOptions(optsRef.current(rm))
-  }, [interactive, strength, radius, particleDensity, dotSize, particleSpread, turbulence, liquid, streaks, restStyle, returnSpeed, ambient, ambientIntensity, speed, intro, bgRgb, imgBgRgb])
+  }, [interactive, strength, radius, particleDensity, dotSize, particleSpread, turbulence, liquid, streaks, restStyle, returnSpeed, ambient, ambientIntensity, speed, intro, bgRgb, imgBgRgb, tint, tintMix])
 
   React.useEffect(() => {
     relayout()
@@ -1643,6 +1720,7 @@ export default function SculptureHero(props: SculptureHeroProps) {
     "--sh-accent": accentFont,
     "--sh-body": bodyFont,
     "--sh-h": height,
+    ...(backdropColor ? { "--sh-word": backdropColor } : {}),
   } as React.CSSProperties
 
   const hintText = isTouch ? hintTouch : hint

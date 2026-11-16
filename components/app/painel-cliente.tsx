@@ -38,6 +38,8 @@ import { cn } from "@/lib/utils"
 import type { AdmPainel, Painel, PastaInfo, TipoExecucao } from "@/lib/servico"
 import { ExecutarDialog, type AlvoExecucao } from "./executar-dialog"
 import { usePainel } from "./nuvem/use-painel"
+import { useTema } from "./tema/use-tema"
+import { CamadasAdm, MarcaAdm, estiloCartaoAdm } from "./tema/personalizar"
 import { CartaoDrive, PilulaDrive } from "./nuvem/cartao-drive"
 import { TIPOS_NUVEM, iniciarExecucaoNuvem } from "./nuvem/runner"
 import { StatusJobBadge } from "./status-badge"
@@ -51,6 +53,7 @@ export function PainelCliente() {
   const [alvo, setAlvo] = React.useState<AlvoExecucao | null>(null)
   // sempre ao vivo (o servidor responde do cache e confere em segundo plano); publicado, o navegador lê o Drive
   const { dados: painel, erro, carregando, recarregar, drive } = usePainel()
+  const tema = useTema()
 
   async function simular(adm: AdmPainel, tipo: TipoExecucao) {
     try {
@@ -132,7 +135,8 @@ export function PainelCliente() {
                 >
                   <Loader2Icon className="size-4 animate-spin text-info" aria-hidden />
                   <span className="text-sm">
-                    {TIPO_ROTULO[j.tipo as TipoExecucao] ?? j.tipo} · {j.administradora} · {rotuloModo(j.modo)}
+                    {TIPO_ROTULO[j.tipo as TipoExecucao] ?? j.tipo} · <MarcaAdm cor={tema.adms[j.administradora]} className="inline-block" /> {j.administradora} ·{" "}
+                    {rotuloModo(j.modo)}
                   </span>
                   <Progress value={j.total ? (j.processados / j.total) * 100 : null} className="ml-auto w-40" />
                   <span className="w-16 text-right font-mono text-xs text-muted-foreground">
@@ -225,7 +229,7 @@ function Indicadores({ painel }: { painel: Painel }) {
   return (
     <section className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Resumo">
       {tiles.map((t) => (
-        <div key={t.rotulo} className="min-w-0 rounded-xl border border-border bg-card px-3 py-3 sm:px-4 sm:py-3.5">
+        <div key={t.rotulo} className="cartao min-w-0 rounded-xl border border-border px-3 py-3 sm:px-4 sm:py-3.5">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
             {t.rotulo}
             <t.icone className={cn("size-4", t.alerta ? "text-aviso" : "text-muted-foreground/60")} aria-hidden />
@@ -255,17 +259,23 @@ function LinhaAdm({
   onExecutar: (t: TipoExecucao, modoInicial?: string) => void
 }) {
   const [aberto, setAberto] = React.useState(false)
+  const cor = useTema().adms[adm.id]
   const etapas = etapasDe(adm, painel)
   const acao = proximaAcao(adm, painel)
   const pend = adm.pacote?.pendencias.length ?? 0
   const detalhesId = `detalhes-${adm.id}`
 
   return (
-    <article className="rounded-xl border border-border bg-card">
+    // relative + isolate: a cor da administradora (faixa/fundo) fica em camadas atrás do conteúdo
+    <article className="cartao relative isolate overflow-hidden rounded-xl border border-border" style={cor ? estiloCartaoAdm(cor) : undefined}>
+      {cor && <CamadasAdm cor={cor} />}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 pt-4">
         {/* min-w-48: em tela estreita o nome fica inteiro e as ações descem para a linha de baixo */}
         <div className="min-w-48 flex-1">
-          <h3 className="truncate text-base font-medium">{adm.nome}</h3>
+          <h3 className="flex items-center gap-2 truncate text-base font-medium">
+            <MarcaAdm cor={cor} />
+            {adm.nome}
+          </h3>
           <p className="truncate text-xs text-muted-foreground">{adm.canais.map((c) => TIPO_ROTULO[c]).join(" · ")}</p>
         </div>
         <div className="flex items-center gap-1.5">
@@ -670,11 +680,11 @@ function Esqueleto() {
     <div className="grid gap-3">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {Array.from({ length: 4 }).map((_, i) => (
-          <div key={i} className="h-24 animate-pulse rounded-xl border border-border bg-card" />
+          <div key={i} className="h-24 animate-pulse rounded-xl border border-border cartao" />
         ))}
       </div>
       {Array.from({ length: 4 }).map((_, i) => (
-        <div key={i} className="h-20 animate-pulse rounded-xl border border-border bg-card" />
+        <div key={i} className="h-20 animate-pulse rounded-xl border border-border cartao" />
       ))}
     </div>
   )

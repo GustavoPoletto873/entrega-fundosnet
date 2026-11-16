@@ -13,6 +13,8 @@ import type { JobResumo, ResultadoItem, StatusItem } from "@/lib/jobs"
 import type { TipoExecucao } from "@/lib/servico"
 import { StatusItemBadge, StatusJobBadge, TomBadge } from "./status-badge"
 import { useDadosAoVivo } from "./use-dados"
+import { useTema } from "./tema/use-tema"
+import { MarcaAdm } from "./tema/personalizar"
 import { cancelarNuvem, ehExecucaoNuvem, execucaoNuvem, ouvirExecucoes, versaoExecucoes } from "./nuvem/runner"
 import { ORDEM_STATUS, STATUS_ITEM, TIPO_ROTULO, TOM_CLASSES, duracao, ehEnvioReal, formatarCnpj, formatarQuando, rotuloModo } from "./rotulos"
 
@@ -112,11 +114,12 @@ function VisaoExecucao({
   aviso?: string
 }) {
   const [filtroStatus, setFiltroStatus] = React.useState<StatusItem | null>(null)
+  const tema = useTema()
   const [busca, setBusca] = React.useState("")
   const rodando = d?.resumo.status === "rodando"
 
   if (erro && !d) return <p className="text-sm text-erro">{erro}</p>
-  if (!d) return <div className="h-96 animate-pulse rounded-xl border border-border bg-card" />
+  if (!d) return <div className="h-96 animate-pulse rounded-xl border border-border cartao" />
 
   const { resumo, itens, logs } = d
   const termo = busca.trim().toLowerCase()
@@ -148,7 +151,9 @@ function VisaoExecucao({
           </div>
           <h1 className="text-3xl font-medium tracking-tight">
             {TIPO_ROTULO[resumo.tipo as TipoExecucao] ?? resumo.tipo}{" "}
-            <span className="font-serif font-normal italic text-muted-foreground">— {resumo.administradora}</span>
+            <span className="font-serif font-normal italic text-muted-foreground">
+              — <MarcaAdm cor={tema.adms[resumo.administradora]} className="mb-1 inline-block size-3" /> {resumo.administradora}
+            </span>
           </h1>
           <p className="text-xs text-muted-foreground">
             Início {formatarQuando(resumo.inicio)} · {duracao(resumo.inicio, resumo.fim, rodando)}
@@ -266,7 +271,7 @@ function Log({ linhas, vivo }: { linhas: { quando: string; msg: string }[]; vivo
     if (vivo && ref.current) ref.current.scrollTop = ref.current.scrollHeight
   }, [linhas.length, vivo])
   return (
-    <details className="group rounded-xl border border-border bg-card" open={vivo}>
+    <details className="cartao group rounded-xl border border-border" open={vivo}>
       <summary className="cursor-pointer px-4 py-3 text-xs tracking-[0.12em] text-muted-foreground uppercase select-none">Log ({linhas.length})</summary>
       <div ref={ref} className="max-h-80 overflow-auto border-t border-border px-4 py-3 font-mono text-[11.5px] leading-relaxed">
         {linhas.map((l, i) => (

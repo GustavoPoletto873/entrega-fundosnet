@@ -3,6 +3,8 @@
 import * as React from "react"
 import { useRouter } from "next/navigation"
 import { listaNuvem, ouvirExecucoes, versaoExecucoes } from "./nuvem/runner"
+import { useTema } from "./tema/use-tema"
+import { MarcaAdm } from "./tema/personalizar"
 import { useDadosAoVivo } from "./use-dados"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import type { JobResumo } from "@/lib/jobs"
@@ -12,6 +14,7 @@ import { TIPO_ROTULO, duracao, ehEnvioReal, formatarQuando, resumoContagem, rotu
 
 export function ExecucoesCliente() {
   const router = useRouter()
+  const tema = useTema()
   const { dados: doServidor } = useDadosAoVivo<JobResumo[]>("/api/execucoes", (l) => (l?.some((j) => j.status === "rodando") ? 3000 : null))
   // app publicado: as execuções rodam (e ficam guardadas) neste navegador
   const versao = React.useSyncExternalStore(ouvirExecucoes, versaoExecucoes, () => 0)
@@ -63,7 +66,9 @@ export function ExecucoesCliente() {
                 <TableCell>
                   <div className="flex items-center gap-2 text-[13px]">
                     {TIPO_ROTULO[j.tipo as TipoExecucao] ?? j.tipo}
-                    <span className="text-muted-foreground">· {j.administradora}</span>
+                    <span className="flex items-center gap-1.5 text-muted-foreground">
+                      · <MarcaAdm cor={tema.adms[j.administradora]} /> {j.administradora}
+                    </span>
                     <TomBadge tom={ehEnvioReal(j.modo) ? "erro" : "neutro"}>{rotuloModo(j.modo)}</TomBadge>
                   </div>
                 </TableCell>

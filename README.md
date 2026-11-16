@@ -89,6 +89,23 @@ reais), e a API só aceita pedidos da própria página.
 - O histórico de execuções do app publicado fica no navegador que as rodou.
 - `/api/diagnostico` mostra o IP de saída, logins (Fundos.NET, Monday) e, com `?chromium=1`, testa o Chromium do servidor.
 
+## Personalizar
+
+Botão **Personalizar** no topo do app (e no canto da página inicial). Vale para o navegador de quem escolheu;
+**Copiar**/**Colar** levam o tema para outro navegador ou colega.
+
+- **Aparência** — combinações prontas; tema base (Preto, Grafite, Meia-noite, Areia, Floresta, Claro, Papel);
+  cor de destaque; fundo da página, containers e bordas (cor sólida ou gradiente linear/radial/cônico com quantas cores
+  quiser); arredondamento. Containers com cor do lado oposto do tema ajustam o texto sozinhos; o painel avisa quando o
+  contraste fica baixo.
+- **Administradoras** — cor de cada uma (sólida ou gradiente), mostrada como faixa, fundo tingido ou borda no painel e
+  como marca no histórico; "Colorir todas" distribui cores automaticamente.
+- **Página inicial** — cor da escultura (tingida no próprio WebGL, inclusive com gradiente), intensidade, fundo,
+  palavra ao fundo e destaque do título, com prévia.
+- Seletor de cor: hex + opacidade, paleta filtrável em português ou inglês, espectro livre, conta-gotas, recentes;
+  paradas do gradiente arrastáveis (clique na barra adiciona; Delete remove). Desfazer com Ctrl+Z.
+- O tema é aplicado por um script no `<head>` antes da primeira pintura (sem "piscar" o padrão).
+
 ## Uso (linha de comando)
 
 Tudo roda em **simulação** por padrão: confere arquivos, CNPJs, duplicidades e o que já foi entregue, sem enviar nada.

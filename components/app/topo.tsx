@@ -3,6 +3,7 @@
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { cn } from "@/lib/utils"
+import { BotaoPersonalizar } from "./tema/personalizar"
 
 const LINKS = [
   { href: "/painel", rotulo: "Painel" },
@@ -34,7 +35,10 @@ export function Topo({ trimestre }: { trimestre: string }) {
             )
           })}
         </nav>
-        <span className="ml-auto hidden text-xs tracking-[0.12em] text-muted-foreground uppercase sm:inline">Auditoria de Lastro · {trimestre}</span>
+        <span className="ml-auto hidden text-xs tracking-[0.12em] text-muted-foreground uppercase lg:inline">Auditoria de Lastro · {trimestre}</span>
+        <div className="ml-auto lg:ml-0">
+          <BotaoPersonalizar />
+        </div>
       </div>
     </header>
   )
