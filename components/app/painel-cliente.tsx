@@ -463,7 +463,7 @@ function Detalhes({ id, adm, painel }: { id: string; adm: AdmPainel; painel: Pai
   return (
     <div id={id} className="grid gap-6 border-t border-border px-4 py-4 md:grid-cols-3">
       <Coluna titulo="Pastas">
-        <ul className="grid gap-1.5">
+        <ul className="flex flex-col gap-1.5">
           {adm.aEnviar.map((p) => (
             <LinhaPasta key={p.caminho} rotulo="A enviar" p={p} />
           ))}
@@ -518,7 +518,7 @@ function Detalhes({ id, adm, painel }: { id: string; adm: AdmPainel; painel: Pai
       </Coluna>
 
       <Coluna titulo="Monday e histórico">
-        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
           {adm.monday && (
             <>
               <dt className="text-muted-foreground">Board EXT</dt>
@@ -535,8 +535,12 @@ function Detalhes({ id, adm, painel }: { id: string; adm: AdmPainel; painel: Pai
           {adm.interno && (
             <>
               <dt className="text-muted-foreground">Quadro interno</dt>
-              <dd>
-                {adm.interno.itens} itens · {adm.interno.comProtocolo} com protocolo · {adm.interno.comRelatorio} com relatório
+              <dd className={cn(adm.interno.erro && !adm.interno.atualizadoEm && "text-erro")}>
+                {adm.interno.atualizadoEm
+                  ? `${adm.interno.itens} itens · ${adm.interno.comProtocolo} com protocolo · ${adm.interno.comRelatorio} com relatório`
+                  : adm.interno.erro
+                    ? `falha ao ler: ${adm.interno.erro}`
+                    : "lendo o quadro…"}
               </dd>
             </>
           )}
@@ -547,7 +551,7 @@ function Detalhes({ id, adm, painel }: { id: string; adm: AdmPainel; painel: Pai
             </>
           )}
         </dl>
-        <ul className="grid gap-1.5 border-t border-border pt-3">
+        <ul className="flex flex-col gap-1.5 border-t border-border pt-3">
           {rodando && (
             <li>
               <Link href={`/execucoes/${rodando.id}`} className="text-xs text-info hover:underline">
@@ -575,7 +579,7 @@ function Detalhes({ id, adm, painel }: { id: string; adm: AdmPainel; painel: Pai
 
 function Coluna({ titulo, children }: { titulo: string; children: React.ReactNode }) {
   return (
-    <section className="grid content-start gap-3">
+    <section className="flex min-w-0 flex-col gap-3">
       <h4 className="text-[10.5px] font-medium tracking-[0.12em] text-muted-foreground uppercase">{titulo}</h4>
       {children}
     </section>
@@ -586,24 +590,30 @@ function Lista({ titulo, tom, children }: { titulo: string; tom: "aviso" | "info
   return (
     <div className="grid gap-1.5">
       <p className={cn("text-xs", tom === "aviso" ? "text-aviso" : "text-info")}>{titulo}</p>
-      <ul className="grid max-h-56 gap-1.5 overflow-auto pr-1 text-[11px] text-muted-foreground">{children}</ul>
+      <ul className="flex max-h-56 flex-col gap-1.5 overflow-auto pr-1 text-[11px] text-muted-foreground">{children}</ul>
     </div>
   )
 }
 
+/** Caminhos do Drive no jeito do Windows (o app publicado roda em Linux e devolve "G:/..."). */
+const caminhoWindows = (c: string) => (/^[a-z]:\//i.test(c) ? c.replace(/\//g, "\\") : c)
+
+/** Só os dois últimos trechos do caminho ("ID › 0.Publicados"), com "\" ou "/". */
+const caminhoCurto = (c: string) => c.split(/[\\/]/).filter(Boolean).slice(-2).join(" › ")
+
 function copiar(texto: string) {
   navigator.clipboard
-    .writeText(texto)
+    .writeText(caminhoWindows(texto))
     .then(() => toast.success("Caminho copiado"))
     .catch(() => toast.error("Não foi possível copiar"))
 }
 
 function LinhaPasta({ rotulo, p }: { rotulo: string; p: PastaInfo }) {
   return (
-    <li className="group flex items-center gap-2 text-xs" title={p.caminho}>
+    <li className="group flex min-w-0 items-center gap-2 text-xs" title={caminhoWindows(p.caminho)}>
       <FolderIcon className={cn("size-3.5 shrink-0", p.existe ? "text-muted-foreground" : "text-muted-foreground/40")} aria-hidden />
       <span className="w-20 shrink-0 text-muted-foreground">{rotulo}</span>
-      <span className={cn("min-w-0 flex-1 truncate", !p.existe && "text-muted-foreground/60")}>{p.caminho.split("\\").slice(-2).join(" › ")}</span>
+      <span className={cn("min-w-0 flex-1 truncate", !p.existe && "text-muted-foreground/60")}>{caminhoCurto(p.caminho)}</span>
       <span className="font-mono tabular-nums">{p.existe ? p.pdfs : "—"}</span>
       <button type="button" onClick={() => copiar(p.caminho)} className="opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100" title="Copiar caminho">
         <CopyIcon className="size-3.5 text-muted-foreground" aria-hidden />
@@ -615,10 +625,10 @@ function LinhaPasta({ rotulo, p }: { rotulo: string; p: PastaInfo }) {
 
 function LinhaCaminho({ rotulo, caminho }: { rotulo: string; caminho: string }) {
   return (
-    <li className="group flex items-center gap-2 text-xs" title={caminho}>
+    <li className="group flex min-w-0 items-center gap-2 text-xs" title={caminhoWindows(caminho)}>
       <PackageIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
       <span className="w-20 shrink-0 text-muted-foreground">{rotulo}</span>
-      <span className="min-w-0 flex-1 truncate">{caminho.split("\\").slice(-2).join(" › ")}</span>
+      <span className="min-w-0 flex-1 truncate">{caminhoCurto(caminho)}</span>
       <button type="button" onClick={() => copiar(caminho)} className="opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100" title="Copiar caminho">
         <CopyIcon className="size-3.5 text-muted-foreground" aria-hidden />
         <span className="sr-only">Copiar caminho do pacote</span>
