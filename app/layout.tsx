@@ -14,7 +14,7 @@ const instrumentSerif = Instrument_Serif({
 })
 
 export const metadata: Metadata = {
-  title: "Entrega CVM — Auditoria de Lastro",
+  title: "Entrega",
   description: "Entrega dos informes trimestrais CVM: Fundos.NET, Monday e e-mail.",
 }
 
