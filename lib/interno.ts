@@ -1,7 +1,7 @@
 import { listarPdfs, type ArquivoCvm } from "./arquivos"
 import { nomeProtocoloPadrao, nomeRelatorioPadrao, resolverPasta, type AdministradoraCfg, type Config } from "./config"
 import type { Job, StatusItem } from "./jobs"
-import { MondayClient, acharGrupo, nomesDeArquivos, type ItemBruto } from "./monday"
+import { MANTER_LEITURA_MS, MondayClient, acharGrupo, nomesDeArquivos, type ItemBruto } from "./monday"
 import { conferirProtocolos } from "./protocolos"
 import { formatarCnpj, soDigitos } from "./fundosnet/comum"
 import { fecharItemInterno } from "./nuvem/comum"
@@ -40,7 +40,10 @@ async function lerInterno(cfg: Config) {
     }
     gi.__statusInterno = { quando: Date.now(), porCliente }
   } catch (e) {
-    gi.__statusInterno = { quando: Date.now(), porCliente: gi.__statusInterno?.porCliente ?? {}, erro: e instanceof Error ? e.message : String(e) }
+    // falha passageira (rede): mantém a última leitura boa e tenta de novo no próximo ciclo
+    const anterior = gi.__statusInterno
+    if (anterior && !anterior.erro && Object.keys(anterior.porCliente).length && Date.now() - anterior.quando < MANTER_LEITURA_MS) return
+    gi.__statusInterno = { quando: Date.now(), porCliente: anterior?.porCliente ?? {}, erro: e instanceof Error ? e.message : String(e) }
   }
 }
 

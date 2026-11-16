@@ -31,16 +31,27 @@ export class MondayClient {
 
   async gql<T = unknown>(query: string, variables?: Record<string, unknown>): Promise<T> {
     for (let tentativa = 0; ; tentativa++) {
-      const r = await fetch(API, {
-        method: "POST",
-        headers: { Authorization: this.token, "Content-Type": "application/json", "API-Version": API_VERSION },
-        body: JSON.stringify({ query, variables }),
-      })
+      let r: Response
+      try {
+        r = await fetch(API, {
+          method: "POST",
+          headers: { Authorization: this.token, "Content-Type": "application/json", "API-Version": API_VERSION },
+          body: JSON.stringify({ query, variables }),
+          signal: AbortSignal.timeout(45_000),
+        })
+      } catch (e) {
+        // conexão caiu / tempo esgotado ("fetch failed"): acontece de vez em quando com a API do Monday
+        if (tentativa < 3) {
+          await new Promise((res) => setTimeout(res, 1500 * (tentativa + 1)))
+          continue
+        }
+        throw new Error(`Monday API inacessível: ${falhaDeRede(e)}`)
+      }
       const j = (await r.json().catch(() => ({}))) as { data?: T; errors?: { message: string }[]; error_message?: string }
       const erro = j.errors?.map((e) => e.message).join("; ") || j.error_message
-      // limite de complexidade/taxa: espera e tenta de novo
-      if ((r.status === 429 || /complexity|rate limit/i.test(erro ?? "")) && tentativa < 4) {
-        await new Promise((res) => setTimeout(res, 5000 * (tentativa + 1)))
+      // limite de complexidade/taxa ou instabilidade do Monday: espera e tenta de novo
+      if ((r.status === 429 || r.status >= 500 || /complexity|rate limit/i.test(erro ?? "")) && tentativa < 4) {
+        await new Promise((res) => setTimeout(res, (r.status >= 500 ? 2000 : 5000) * (tentativa + 1)))
         continue
       }
       if (!r.ok || erro) throw new Error(`Monday API: ${erro || `HTTP ${r.status}`}`)
@@ -139,6 +150,13 @@ export class MondayClient {
   }
 }
 
+/** Motivo legível de uma falha de rede do fetch (o "fetch failed" do Node esconde a causa em `cause`). */
+function falhaDeRede(e: unknown) {
+  const c = (e as { cause?: { code?: string; message?: string } })?.cause
+  if (e instanceof Error && e.name === "TimeoutError") return "sem resposta em 45 s"
+  return c?.code || c?.message || (e instanceof Error ? e.message : String(e))
+}
+
 export type ItemBruto = { id: string; name: string; valores: Record<string, { text: string; value: string | null }> }
 
 /** Nomes dos arquivos de uma coluna de arquivo (valor bruto JSON do Monday). */
@@ -182,6 +200,8 @@ type EntradaCache = { quando: number; valor: StatusBoard }
 const g = globalThis as unknown as { __statusMonday?: Map<string, EntradaCache>; __statusMondayRodando?: Promise<void> | null }
 const cacheStatus = (g.__statusMonday ??= new Map())
 const TTL_MS = 45_000
+/** Se a releitura falhar, a última leitura boa continua valendo por até 10 min (depois o erro aparece). */
+export const MANTER_LEITURA_MS = 10 * 60_000
 
 export function invalidarStatusMonday(boardId?: number) {
   if (boardId === undefined) cacheStatus.clear()
@@ -217,6 +237,9 @@ async function lerBoards(cfg: Config, alvos: Alvo[]) {
               pacotes: { relatorios: zips(/relat/i), protocolos: zips(/protoc/i) },
             }
           } catch (e) {
+            // falha passageira (rede): mantém a última leitura boa e tenta de novo no próximo ciclo
+            const anterior = cacheStatus.get(`${boardId}|${grupo}`)
+            if (anterior && !anterior.valor.erro && Date.now() - anterior.quando < MANTER_LEITURA_MS) return
             valor = { boardId, board: b.name, grupo, grupoExiste: true, erro: e instanceof Error ? e.message : String(e) }
           }
         }
