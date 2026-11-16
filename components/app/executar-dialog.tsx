@@ -3,7 +3,7 @@
 import * as React from "react"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
-import { TriangleAlertIcon } from "lucide-react"
+import { ShieldAlertIcon, TriangleAlertIcon } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label"
 import { Checkbox } from "@/components/ui/checkbox"
 import { cn } from "@/lib/utils"
 import type { AdmPainel, Painel, TipoExecucao } from "@/lib/servico"
+import type { DivergenciaPainel } from "@/lib/conferencia"
 import { TIPO_ROTULO, pdfsPara } from "./rotulos"
 import { TIPOS_NUVEM, iniciarExecucaoNuvem } from "./nuvem/runner"
 
@@ -63,6 +64,30 @@ function Segmentado({ opcoes, valor, onChange }: { opcoes: Opcao[]; valor: strin
 
 export type AlvoExecucao = { adm: AdmPainel; tipo: TipoExecucao; modoInicial?: string }
 
+/** Divergências CVM × Monday que esta execução publicaria (as outras não passam por ela). */
+function divergenciasDa(adm: AdmPainel, tipo: TipoExecucao, modo: string, filtro: string): DivergenciaPainel[] {
+  const todas = adm.conferencia?.divergentes ?? []
+  const onde: DivergenciaPainel["onde"][] =
+    tipo === "fundosnet"
+      ? modo === "organizar"
+        ? []
+        : ["origem"]
+      : tipo === "pacote"
+        ? [adm.canais.includes("fundosnet") ? "publicados" : "origem", "nix"]
+        : tipo === "email"
+          ? ["origem"]
+          : []
+  if (!onde.length) return []
+  const f = filtro.trim().toLowerCase()
+  const digitos = f.replace(/\D/g, "")
+  // mesmo filtro da execução (nome do arquivo ou CNPJ) — o pacote ignora filtro
+  const casa = (d: DivergenciaPainel) => tipo === "pacote" || !f || d.arquivo.toLowerCase().includes(f) || (!!digitos && d.cnpj.includes(digitos))
+  const vistos = new Set<string>()
+  return todas.filter((d) => onde.includes(d.onde) && casa(d) && !vistos.has(d.cnpj) && vistos.add(d.cnpj))
+}
+
+const cnpjFormatado = (c: string) => c.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5")
+
 export function ExecutarDialog({ alvo, painel, onClose }: { alvo: AlvoExecucao | null; painel: Painel | null; onClose: () => void }) {
   return (
     <Dialog open={!!alvo} onOpenChange={(aberto) => !aberto && onClose()}>
@@ -86,11 +111,17 @@ function Formulario({ alvo, painel, onClose }: { alvo: AlvoExecucao; painel: Pai
   const encadear = escolhaEncadear ?? (modo === "enviar" && adm.canais.includes("interno"))
   const [confirmacao, setConfirmacao] = React.useState("")
   const [enviando, setEnviando] = React.useState(false)
+  // fundos com divergência CVM × Monday que a pessoa decidiu publicar mesmo assim (desmarcados por padrão)
+  const [liberar, setLiberar] = React.useState<Set<string>>(() => new Set())
 
   const nuvem = !!painel?.nuvem
   const indisponivel = nuvem && !(TIPOS_NUVEM as readonly string[]).includes(tipo)
   const real = MODOS[tipo].find((m) => m.valor === modo)?.real ?? false
-  const podeIr = !enviando && !indisponivel && (!real || confirmacao === "ENVIAR")
+  const divergencias = divergenciasDa(adm, tipo, modo, filtro)
+  const liberados = divergencias.filter((d) => liberar.has(d.cnpj)).map((d) => d.cnpj)
+  // o pacote é um só: com divergência não liberada ele não sai (os outros canais só deixam o fundo de fora)
+  const pacoteTravado = tipo === "pacote" && real && liberados.length < divergencias.length
+  const podeIr = !enviando && !indisponivel && !pacoteTravado && (!real || confirmacao === "ENVIAR")
 
   async function executar() {
     setEnviando(true)
@@ -106,6 +137,7 @@ function Formulario({ alvo, painel, onClose }: { alvo: AlvoExecucao; painel: Pai
           organizar: tipo === "fundosnet" && real ? organizar : undefined,
           encadearMonday: tipo === "fundosnet" && modo !== "simular" ? encadear : undefined,
           confirmacao: real ? confirmacao : undefined,
+          liberar: liberados.length ? liberados : undefined,
         })
         toast.success("Execução iniciada — mantenha esta aba aberta até terminar")
         onClose()
@@ -126,6 +158,7 @@ function Formulario({ alvo, painel, onClose }: { alvo: AlvoExecucao; painel: Pai
           organizar: tipo === "fundosnet" && real ? organizar : undefined,
           encadearMonday: tipo === "fundosnet" && modo !== "simular" ? encadear : undefined,
           confirmacao: real ? confirmacao : undefined,
+          liberar: liberados.length ? liberados : undefined,
         }),
       })
       const j = await r.json()
@@ -239,6 +272,47 @@ function Formulario({ alvo, painel, onClose }: { alvo: AlvoExecucao; painel: Pai
           </p>
         )}
 
+        {divergencias.length > 0 && (
+          <div className="grid gap-2.5 rounded-lg border border-erro/30 bg-erro/5 p-3">
+            <p className="flex gap-2 text-[13px] leading-relaxed text-erro">
+              <ShieldAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+              {divergencias.length} fundo{divergencias.length > 1 ? "s" : ""} com divergência CVM × Monday{" "}
+              {tipo === "pacote" ? "— o pacote só sai quando estiverem resolvidos ou liberados" : divergencias.length > 1 ? "ficam de fora" : "fica de fora"}
+            </p>
+            <ul className="grid max-h-52 gap-2 overflow-y-auto pr-1">
+              {divergencias.map((d) => (
+                <li key={d.cnpj}>
+                  <label className="flex items-start gap-2.5 text-[13px]">
+                    <Checkbox
+                      className="mt-0.5"
+                      checked={liberar.has(d.cnpj)}
+                      onCheckedChange={(v) =>
+                        setLiberar((s) => {
+                          const n = new Set(s)
+                          if (v) n.add(d.cnpj)
+                          else n.delete(d.cnpj)
+                          return n
+                        })
+                      }
+                    />
+                    <span className="min-w-0">
+                      <span className="font-medium">{d.fundo}</span> <span className="font-mono text-[11px] text-muted-foreground">{cnpjFormatado(d.cnpj)}</span>
+                      {d.motivos.map((m) => (
+                        <span key={m} className="block text-xs text-muted-foreground">
+                          {m}
+                        </span>
+                      ))}
+                    </span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+            <p className="text-xs text-muted-foreground">
+              Marque só o fundo que você conferiu e quer publicar mesmo assim{liberados.length ? ` — ${liberados.length} liberado${liberados.length > 1 ? "s" : ""}` : ""}.
+            </p>
+          </div>
+        )}
+
         {real && (
           <div className="grid gap-3 rounded-lg border border-erro/30 bg-erro/5 p-3">
             <p className="flex gap-2 text-[13px] leading-relaxed text-erro">
@@ -259,6 +333,7 @@ function Formulario({ alvo, painel, onClose }: { alvo: AlvoExecucao; painel: Pai
         <Button variant="ghost" onClick={onClose}>
           Cancelar
         </Button>
+        {pacoteTravado && <span className="mr-auto self-center text-xs text-erro">Resolva ou libere as divergências para gerar o pacote</span>}
         <Button onClick={executar} disabled={!podeIr} className={cn(real && "bg-erro text-black hover:bg-erro/85")}>
           {enviando ? "Iniciando…" : real ? "Confirmar envio" : modo === "rascunho" ? "Gerar rascunhos" : modo === "organizar" ? "Organizar" : "Simular"}
         </Button>

@@ -38,6 +38,8 @@ export type PedidoNuvem = {
   organizar?: boolean
   encadearMonday?: boolean
   confirmacao?: string
+  /** CNPJs com divergência CVM × Monday liberados pela pessoa */
+  liberar?: string[]
 }
 
 export const TIPOS_NUVEM = ["fundosnet", "interno", "pacote"] as const
@@ -213,7 +215,8 @@ async function rodar(ex: Execucao, drive: Drive) {
   try {
     ex.log("Lendo as pastas do Drive…")
     const retrato = await retratoDoDrive(drive)
-    const plano = await postJson<Plano>("/api/nuvem/plano", { tipo: p.tipo, adm: p.adm, modo: p.modo, filtro: p.filtro, limite: p.limite, retrato })
+    if (p.tipo !== "interno") ex.log("Conferindo CVM × Monday…")
+    const plano = await postJson<Plano>("/api/nuvem/plano", { tipo: p.tipo, adm: p.adm, modo: p.modo, filtro: p.filtro, limite: p.limite, liberar: p.liberar, retrato })
     if (plano.tipo === "fundosnet") await rodarFnet(ex, drive, plano)
     else if (plano.tipo === "interno") await rodarInterno(ex, drive, plano)
     else await rodarPacote(ex, drive, plano)
@@ -237,6 +240,7 @@ async function rodarFnet(ex: Execucao, drive: Drive, plano: PlanoFnet) {
   const n = plano.itens.length
   ex.total = n
   ex.log(`${p.adm}: ${n} item(ns) — referência do trimestre — modo ${p.modo.toUpperCase()}`)
+  for (const a of plano.avisos ?? []) ex.log(`⚠ ${a}`)
   // CNPJs que já ganharam protocolo nesta execução (não gera de novo para o mesmo fundo)
   const comProtocolo = new Set<string>()
   for (const [i, it] of plano.itens.entries()) {
@@ -302,7 +306,8 @@ async function rodarFnet(ex: Execucao, drive: Drive, plano: PlanoFnet) {
         falhasDrive.push(`não consegui mover o PDF para Publicados (${msg(e)})`)
       }
     }
-    const detalhe = falhasDrive.length ? `${r.detalhe} — ATENÇÃO: ${falhasDrive.join("; ")}` : r.detalhe
+    const obs = it.observacao ? ` ⚠ ${it.observacao}` : ""
+    const detalhe = (falhasDrive.length ? `${r.detalhe} — ATENÇÃO: ${falhasDrive.join("; ")}` : r.detalhe) + obs
     ex.registrar({ ...base, status: r.status, detalhe, protocolo, destino })
     if (r.status === "ENVIADO") await espera(plano.pausaEntreEnviosMs)
   }

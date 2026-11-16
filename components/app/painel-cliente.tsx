@@ -20,6 +20,7 @@ import {
   PackageIcon,
   RefreshCwIcon,
   SendIcon,
+  ShieldAlertIcon,
   TriangleAlertIcon,
   XIcon,
 } from "lucide-react"
@@ -36,6 +37,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { cn } from "@/lib/utils"
 import type { AdmPainel, Painel, PastaInfo, TipoExecucao } from "@/lib/servico"
+import type { DivergenciaPainel } from "@/lib/conferencia"
 import { ExecutarDialog, type AlvoExecucao } from "./executar-dialog"
 import { usePainel } from "./nuvem/use-painel"
 import { useTema } from "./tema/use-tema"
@@ -44,7 +46,7 @@ import { CartaoDrive, PilulaDrive } from "./nuvem/cartao-drive"
 import { TIPOS_NUVEM, iniciarExecucaoNuvem } from "./nuvem/runner"
 import { StatusJobBadge } from "./status-badge"
 import { TIPO_ROTULO, dataCurtaFnet, formatarQuando, haQuanto, resumoContagem, rotuloModo } from "./rotulos"
-import { etapasDe, grupoDe, indicadores, jobRodando, proximaAcao, type Etapa, type EstadoEtapa } from "./etapas"
+import { divergentes, etapasDe, grupoDe, indicadores, jobRodando, proximaAcao, type Etapa, type EstadoEtapa } from "./etapas"
 
 /* ───────────────────────────────────────────────────────────────────── */
 
@@ -195,13 +197,23 @@ function Conexoes({ painel, drive }: { painel: Painel; drive: React.ReactNode })
     { nome: "Fundos.NET", ok: credOk === fnet.length, texto: `${credOk}/${fnet.length} contas` },
     { nome: "Boards EXT", ok: painel.monday.token, texto: painel.monday.token ? `${comGrupo}/${ext.length} com “${painel.trimestre.grupoMonday}”` : "sem token" },
     { nome: "Quadro interno", ok: !!interno && !interno.erro, texto: interno?.erro ? "falha" : interno?.atualizadoEm ? `lido ${haQuanto(interno.atualizadoEm, painel.geradoEm)}` : "lendo…" },
+    {
+      nome: "Cadastro CVM",
+      ok: !!painel.cvm?.baixadoEm && !painel.cvm.copiaAntiga,
+      texto: painel.cvm?.baixadoEm
+        ? `de ${dataCurta(painel.cvm.publicadoEm ?? painel.cvm.baixadoEm)}${painel.cvm.copiaAntiga ? " (CVM fora do ar)" : ""}`
+        : painel.cvm?.erro
+          ? "falha ao baixar"
+          : "baixando…",
+      titulo: painel.cvm?.erro ?? "Cadastro de fundos da CVM (dados abertos) usado na conferência CVM × Monday",
+    },
     { nome: "E-mail", ok: painel.email.senha, texto: painel.email.senha ? painel.email.remetente : "aguardando senha" },
   ]
   return (
     <ul className="flex flex-wrap gap-2" aria-label="Conexões">
       {drive}
       {pilulas.map((p) => (
-        <li key={p.nome} className="flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-xs">
+        <li key={p.nome} className="flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-xs" title={"titulo" in p ? p.titulo : undefined}>
           {p.ok ? <CheckIcon className="size-3.5 text-ok" aria-hidden /> : <TriangleAlertIcon className="size-3.5 text-aviso" aria-hidden />}
           <span className="font-medium">{p.nome}</span>
           <span className="text-muted-foreground">{p.texto}</span>
@@ -263,7 +275,10 @@ function LinhaAdm({
   const etapas = etapasDe(adm, painel)
   const acao = proximaAcao(adm, painel)
   const pend = adm.pacote?.pendencias.length ?? 0
+  const div = divergentes(adm).length
   const detalhesId = `detalhes-${adm.id}`
+  // o que segura o pacote, sem repetir o que a faixa já diz (a enviar, divergências, conferindo)
+  const bloqueios = (adm.pacote?.bloqueios ?? []).filter((b) => !/a enviar|CVM × Monday/.test(b))
 
   return (
     // relative + isolate: a cor da administradora (faixa/fundo) fica em camadas atrás do conteúdo
@@ -299,6 +314,20 @@ function LinhaAdm({
         <TrilhaEtapas etapas={etapas} />
       </div>
 
+      {div > 0 && !aberto && (
+        <button
+          type="button"
+          onClick={() => setAberto(true)}
+          className="flex w-full items-center gap-2 border-t border-erro/20 bg-erro/5 px-4 py-2 text-left text-xs text-erro hover:bg-erro/10"
+        >
+          <ShieldAlertIcon className="size-3.5 shrink-0" aria-hidden />
+          <span className="truncate">
+            {div} fundo{div > 1 ? "s" : ""} com divergência CVM × Monday — não {div > 1 ? "serão publicados" : "será publicado"}
+            <span className="text-erro/80"> ({divergentes(adm).slice(0, 3).map((d) => d.fundo).join(", ")}{div > 3 ? "…" : ""})</span>
+          </span>
+          <span className="ml-auto shrink-0 underline-offset-2 hover:underline">ver motivos</span>
+        </button>
+      )}
       {pend > 0 && !aberto && (
         <button
           type="button"
@@ -306,7 +335,7 @@ function LinhaAdm({
           className="flex w-full items-center gap-2 border-t border-aviso/20 bg-aviso/5 px-4 py-2 text-left text-xs text-aviso hover:bg-aviso/10"
         >
           <TriangleAlertIcon className="size-3.5 shrink-0" aria-hidden />
-          <span className="truncate">{adm.pacote?.bloqueios.filter((b) => !/a enviar/.test(b)).join(" · ") || `${pend} pendência(s)`}</span>
+          <span className="truncate">{bloqueios.join(" · ") || `${pend} pendência(s)`}</span>
           <span className="ml-auto shrink-0 underline-offset-2 hover:underline">ver arquivos</span>
         </button>
       )}
@@ -429,7 +458,8 @@ function MenuAcoes({
   onSimular: (t: TipoExecucao) => void
   onExecutar: (t: TipoExecucao, modoInicial?: string) => void
 }) {
-  const travado = (t: TipoExecucao) => t === "pacote" && !adm.pacote?.liberado
+  // pacote travado só por divergência CVM × Monday ainda abre: dá para liberar o fundo na execução
+  const travado = (t: TipoExecucao) => t === "pacote" && !adm.pacote?.liberado && (adm.pacote?.bloqueios ?? []).some((b) => !/divergência CVM × Monday/.test(b))
   // publicado: e-mail e Monday por fundo ainda só no app do computador
   const soNoComputador = (t: TipoExecucao) => nuvem && !(TIPOS_NUVEM as readonly string[]).includes(t)
   return (
@@ -469,6 +499,7 @@ function Detalhes({ id, adm, painel }: { id: string; adm: AdmPainel; painel: Pai
   const pend = adm.pacote?.pendencias ?? []
   const entregues = adm.fnet?.entregues ?? []
   const faltando = adm.coberturaProtocolos?.faltando ?? []
+  const div = divergentes(adm)
   const rodando = jobRodando(adm, painel)
   return (
     <div id={id} className="grid gap-6 border-t border-border px-4 py-4 md:grid-cols-3">
@@ -488,8 +519,15 @@ function Detalhes({ id, adm, painel }: { id: string; adm: AdmPainel; painel: Pai
         )}
       </Coluna>
 
-      <Coluna titulo={pend.length + entregues.length + faltando.length ? "O que resolver" : "Pendências"}>
-        {!pend.length && !entregues.length && !faltando.length && (
+      <Coluna titulo={pend.length + entregues.length + faltando.length + div.length ? "O que resolver" : "Pendências"}>
+        {div.length > 0 && (
+          <Lista titulo={`${div.length} fundo(s) com divergência CVM × Monday — não ${div.length > 1 ? "serão publicados" : "será publicado"}`} tom="erro">
+            {div.map((d) => (
+              <ItemDivergencia key={`${d.pasta}/${d.arquivo}`} d={d} />
+            ))}
+          </Lista>
+        )}
+        {!pend.length && !entregues.length && !faltando.length && !div.length && (
           <p className="flex items-center gap-1.5 text-xs text-ok">
             <CheckCircle2Icon className="size-3.5" aria-hidden /> Nenhuma pendência de arquivo
           </p>
@@ -554,6 +592,19 @@ function Detalhes({ id, adm, painel }: { id: string; adm: AdmPainel; painel: Pai
               </dd>
             </>
           )}
+          {adm.conferencia && (
+            <>
+              <dt className="text-muted-foreground">CVM × Monday</dt>
+              <dd className={cn(adm.conferencia.estado === "erro" && "text-erro", adm.conferencia.estado === "divergente" && "text-erro")} title={adm.conferencia.regra ?? undefined}>
+                {adm.conferencia.estado === "carregando"
+                  ? "conferindo…"
+                  : adm.conferencia.estado === "erro"
+                    ? `falha: ${adm.conferencia.erro}`
+                    : `${adm.conferencia.conferidos} fundo(s) conferido(s) · ${adm.conferencia.divergentes.length ? `${adm.conferencia.divergentes.length} divergente(s)` : "tudo confere"}`}
+                {adm.conferencia.regra && <span className="block truncate text-[11px] text-muted-foreground">{adm.conferencia.regra} na CVM</span>}
+              </dd>
+            </>
+          )}
           {adm.email && (
             <>
               <dt className="text-muted-foreground">E-mail para</dt>
@@ -596,14 +647,50 @@ function Coluna({ titulo, children }: { titulo: string; children: React.ReactNod
   )
 }
 
-function Lista({ titulo, tom, children }: { titulo: string; tom: "aviso" | "info"; children: React.ReactNode }) {
+function Lista({ titulo, tom, children }: { titulo: string; tom: "aviso" | "info" | "erro"; children: React.ReactNode }) {
   return (
     <div className="grid gap-1.5">
-      <p className={cn("text-xs", tom === "aviso" ? "text-aviso" : "text-info")}>{titulo}</p>
+      <p className={cn("text-xs", tom === "aviso" ? "text-aviso" : tom === "erro" ? "text-erro" : "text-info")}>{titulo}</p>
       <ul className="flex max-h-56 flex-col gap-1.5 overflow-auto pr-1 text-[11px] text-muted-foreground">{children}</ul>
     </div>
   )
 }
+
+/** Um fundo que a conferência CVM × Monday segurou: o quê, onde está e por quê. */
+function ItemDivergencia({ d }: { d: DivergenciaPainel }) {
+  return (
+    <li className="grid gap-0.5 border-b border-border/50 pb-1.5 last:border-0">
+      <span className="flex min-w-0 items-baseline gap-2">
+        <span className="truncate font-medium text-foreground/90">{d.fundo}</span>
+        <button
+          type="button"
+          onClick={() => copiar(cnpjFormatado(d.cnpj), "CNPJ copiado")}
+          className="ml-auto shrink-0 font-mono text-[10.5px] hover:text-foreground"
+          title="Copiar CNPJ"
+        >
+          {cnpjFormatado(d.cnpj)}
+        </button>
+      </span>
+      <span className="truncate font-mono text-[10.5px]" title={`${d.pasta}/${d.arquivo}`}>
+        {d.onde === "publicados" ? "já publicado · " : d.onde === "nix" ? "NIX · " : ""}
+        {d.pasta}/{d.arquivo}
+      </span>
+      {d.motivos.map((m) => (
+        <span key={m} className="text-erro/90">
+          {m}
+        </span>
+      ))}
+      {d.avisos.map((m) => (
+        <span key={m}>⚠ {m}</span>
+      ))}
+    </li>
+  )
+}
+
+const cnpjFormatado = (c: string) => c.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5")
+
+/** "16/11" a partir de uma data ISO. */
+const dataCurta = (iso: string) => new Date(iso).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: "America/Sao_Paulo" })
 
 /** Caminhos do Drive no jeito do Windows (o app publicado roda em Linux e devolve "G:/..."). */
 const caminhoWindows = (c: string) => (/^[a-z]:\//i.test(c) ? c.replace(/\//g, "\\") : c)
@@ -611,10 +698,10 @@ const caminhoWindows = (c: string) => (/^[a-z]:\//i.test(c) ? c.replace(/\//g, "
 /** Só os dois últimos trechos do caminho ("ID › 0.Publicados"), com "\" ou "/". */
 const caminhoCurto = (c: string) => c.split(/[\\/]/).filter(Boolean).slice(-2).join(" › ")
 
-function copiar(texto: string) {
+function copiar(texto: string, aviso = "Caminho copiado") {
   navigator.clipboard
     .writeText(caminhoWindows(texto))
-    .then(() => toast.success("Caminho copiado"))
+    .then(() => toast.success(aviso))
     .catch(() => toast.error("Não foi possível copiar"))
 }
 

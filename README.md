@@ -106,6 +106,33 @@ Botão **Personalizar** no topo do app (e no canto da página inicial). Vale par
   paradas do gradiente arrastáveis (clique na barra adiciona; Delete remove). Desfazer com Ctrl+Z.
 - O tema é aplicado por um script no `<head>` antes da primeira pintura (sem "piscar" o padrão).
 
+## Conferência CVM × Monday (antes de publicar)
+
+Antes de entregar qualquer fundo — Fundos.NET, pacote do board EXT ou e‑mail — a ferramenta confere:
+
+1. **CVM**: no cadastro oficial de fundos e classes (dados abertos da CVM, `registro_fundo_classe.zip`, atualizado
+   todo dia), o CNPJ do arquivo tem como **administrador** — ou **gestor**, para clientes que são gestoras (RX, Solis)
+   — o CNPJ configurado em `administradoras[].cvm`;
+2. **Monday**: no quadro interno (grupo do trimestre), o item desse CNPJ é do mesmo **Cliente**.
+
+Se algo não bate, o fundo **não é publicado** (status `DIVERGENTE`) e o painel mostra o motivo, por exemplo
+"Na CVM o administrador é VORTX DTVM LTDA., não Azumi" ou "No Monday o fundo é do cliente LIMINE". Também segura
+fundo cancelado na CVM antes da data-base e CNPJ que não existe no cadastro. Fundo em liquidação ou com item repetido
+no Monday aparece só como aviso.
+
+- **Fundos.NET** e **e‑mail**: o fundo divergente fica de fora; os demais seguem.
+- **Pacote**: é um só, então não sai enquanto houver divergência.
+- Para publicar mesmo assim (ex.: troca de administrador que a CVM ainda não refletiu), marque o fundo em
+  *Liberar* na janela da execução — vale só para aquela execução. Na linha de comando: `--liberar <CNPJ>[,<CNPJ>]`.
+- O cadastro é baixado inteiro (~7 MB) e cruzado aqui; nenhum CNPJ é enviado para consulta. Fica em cache por 6 h
+  (`data/cvm/`); se a CVM estiver fora do ar, usa a última cópia de até 7 dias (com aviso). Sem cadastro e sem
+  Monday, nada é enviado.
+
+```powershell
+npm run cli -- conferir            # todas as administradoras: o que não pode ser publicado e por quê
+npm run cli -- conferir AZUMI
+```
+
 ## Uso (linha de comando)
 
 Tudo roda em **simulação** por padrão: confere arquivos, CNPJs, duplicidades e o que já foi entregue, sem enviar nada.
@@ -147,6 +174,7 @@ Cada execução grava em `data/jobs/<data>-<tipo>-<adm>/`: `resultado.csv` (abre
 | `DUPLICADO` | Dois PDFs com o mesmo CNPJ (ex.: cópia `_1`, ou CNPJ errado num deles) — deixar só o certo |
 | `SEM_ITEM` | Nenhum item do Monday com esse CNPJ no grupo do trimestre |
 | `FUNDO_NAO_ENCONTRADO` | A conta do Fundos.NET não enxerga esse CNPJ |
+| `DIVERGENTE` | Conferência CVM × Monday: administrador/gestor na CVM ou Cliente no Monday não batem — não publicado |
 | `ERRO` | Ver detalhe e o print em `artefatos/` |
 
 ## Pacote do trimestre (board EXT) e quadro interno
@@ -161,8 +189,9 @@ padronizados e em pastas separadas (os originais não são renomeados):
 <ADM>\_Pacote 3T2026\Protocolos\<CNPJ>_Informes_Periódicos_-_Informe_Trimestral_09-2026.pdf
 ```
 
-O botão **Gerar pacote** só libera quando não há PDF na pasta a enviar, todo publicado tem protocolo e não há CNPJ
-duplicado/sem CNPJ (o painel mostra o motivo do bloqueio). Gerar de novo substitui o zip anterior.
+O botão **Gerar pacote** só libera quando não há PDF na pasta a enviar, todo publicado tem protocolo, não há CNPJ
+duplicado/sem CNPJ e a conferência CVM × Monday não acusa divergência (o painel mostra o motivo do bloqueio).
+Gerar de novo substitui o zip anterior.
 
 **Quadro interno (Lastro 2026)** — por fundo (CNPJ + coluna "Cliente"), anexa o protocolo com o nome padrão na coluna
 *Protocolos*; quem já tem é pulado. Roda em seguida ao envio no Fundos.NET (opção marcada por padrão).

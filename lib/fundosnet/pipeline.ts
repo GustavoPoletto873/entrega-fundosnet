@@ -7,6 +7,7 @@ import { loadSecrets } from "../secrets"
 import { FundosNetClient, formatarCnpj } from "./client"
 import { processarItemFnet, protocoloDePublicado, type ModoItemFnet, type Protocolo } from "./item"
 import { conferirProtocolos } from "../protocolos"
+import { conferidorDaExecucao, lerLiberados, textoVeredicto, type Veredicto } from "../conferencia"
 
 /**
  * simular   — confere e preenche o formulário, sem enviar
@@ -27,6 +28,8 @@ export type OpcoesFnet = {
   visivel?: boolean
   /** para os já entregues: baixa o protocolo e move o PDF para Publicados (modo enviar) */
   organizarJaEnviados?: boolean
+  /** CNPJs com divergência CVM × Monday que a pessoa liberou para enviar mesmo assim */
+  liberar?: string[]
 }
 
 // mantido aqui por compatibilidade (CLI); a implementação mora em ../arquivos
@@ -49,6 +52,20 @@ export async function executarFundosNet(cfg: Config, adm: AdministradoraCfg, opt
   )
   if (!job.total) return
 
+  // conferência CVM × Monday antes de publicar (Organizar não envia nada: não precisa)
+  let conferir: ((cnpj: string) => Veredicto) | null = null
+  if (opts.modo !== "organizar" && arquivos.length) {
+    try {
+      conferir = await conferidorDaExecucao(cfg, adm)
+      if (conferir) job.log("Conferência CVM × Monday: cadastro da CVM e quadro interno lidos agora")
+    } catch (e) {
+      const m = e instanceof Error ? e.message : String(e)
+      if (opts.modo === "enviar") throw new Error(`${m} — sem a conferência CVM × Monday nada foi enviado`)
+      job.log(`⚠ Simulação sem a conferência CVM × Monday: ${m}`)
+    }
+  }
+  const liberados = lerLiberados(opts.liberar)
+
   const repetidos = cnpjsRepetidos(arquivos)
   const pastaProt = adm.pastas.protocolos ? resolverPasta(cfg, adm.pastas.protocolos) : null
   const pastaPub = adm.pastas.publicados ? resolverPasta(cfg, adm.pastas.publicados) : null
@@ -58,24 +75,41 @@ export async function executarFundosNet(cfg: Config, adm: AdministradoraCfg, opt
     return destino
   }
 
+  // primeiro o que não precisa do Fundos.NET (sem CNPJ, duplicado, divergente): se nada sobrar, nem abre o navegador
+  type Item = { a: (typeof arquivos)[number] & { cnpj: string }; v?: Veredicto }
+  const fila: Item[] = []
+  for (const a of arquivos) {
+    const base = { arquivo: a.nome, fundo: a.fundo, cnpj: a.cnpj }
+    if (!a.cnpj) {
+      job.registrar({ ...base, status: "SEM_CNPJ", detalhe: "Renomeie o arquivo incluindo o CNPJ (14 dígitos)" })
+      continue
+    }
+    if (repetidos.has(a.cnpj)) {
+      job.registrar({ ...base, status: "DUPLICADO", detalhe: `Mais de um PDF para ${formatarCnpj(a.cnpj)} — mantenha só um na pasta` })
+      continue
+    }
+    const v = conferir?.(a.cnpj)
+    if (v && !v.ok && !liberados.has(a.cnpj)) {
+      job.registrar({ ...base, status: "DIVERGENTE", detalhe: `Não ${opts.modo === "enviar" ? "enviado" : "seria enviado"}: ${textoVeredicto(v)}` })
+      continue
+    }
+    fila.push({ a: a as Item["a"], v })
+  }
+  if (!fila.length && !semProtocolo.length) {
+    job.log("Nada para levar ao Fundos.NET")
+    return
+  }
+
   const artefatos = path.join(job.dir, "artefatos")
   const fn = await FundosNetClient.launch({ headless: !opts.visivel, channel: cfg.fundosnet.navegador }, job.log)
   try {
     await fn.login(cred)
     let n = 0
-    for (const a of arquivos) {
+    for (const { a, v } of fila) {
       if (job.cancelado) break
       n++
       const base = { arquivo: a.nome, fundo: a.fundo, cnpj: a.cnpj }
-      if (!a.cnpj) {
-        job.registrar({ ...base, status: "SEM_CNPJ", detalhe: "Renomeie o arquivo incluindo o CNPJ (14 dígitos)" })
-        continue
-      }
-      if (repetidos.has(a.cnpj)) {
-        job.registrar({ ...base, status: "DUPLICADO", detalhe: `Mais de um PDF para ${formatarCnpj(a.cnpj)} — mantenha só um na pasta` })
-        continue
-      }
-      job.log(`[${n}/${arquivos.length}] ${a.fundo} (${formatarCnpj(a.cnpj)})`)
+      job.log(`[${n}/${fila.length}] ${a.fundo} (${formatarCnpj(a.cnpj)})${v && !v.ok ? ` — liberado apesar da divergência: ${v.motivos.join(" · ")}` : ""}`)
       const prefixo = String(n).padStart(3, "0")
       const existente = pastaProt ? acharPdfComCnpj(pastaProt, a.cnpj) : null
       const r = await processarItemFnet(fn, cfg, adm, { nome: a.nome, fundo: a.fundo, cnpj: a.cnpj, tamanho: a.tamanho, anexo: a.arquivo }, opts.modo, {
@@ -85,7 +119,8 @@ export async function executarFundosNet(cfg: Config, adm: AdministradoraCfg, opt
       })
       const protocolo = r.protocolo ? gravarProtocolo(a.cnpj, r.protocolo) : r.status === "ENVIADO" || r.mover ? (existente ?? undefined) : undefined
       const destino = r.mover && pastaPub ? moverSemSobrescrever(a.arquivo, pastaPub) : undefined
-      job.registrar({ ...base, status: r.status, detalhe: r.detalhe, protocolo, destino })
+      const obs = v ? [...(v.ok ? [] : ["liberado apesar da divergência CVM × Monday"]), ...v.avisos].join(" · ") : ""
+      job.registrar({ ...base, status: r.status, detalhe: obs ? `${r.detalhe} ⚠ ${obs}` : r.detalhe, protocolo, destino })
       if (r.falhou) await fn.screenshot(path.join(artefatos, `${prefixo}-erro.png`)).catch(() => {})
       if (r.status === "ENVIADO") await fn.page.waitForTimeout(cfg.fundosnet.pausaEntreEnviosMs)
     }

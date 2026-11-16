@@ -35,6 +35,11 @@ export type AdministradoraCfg = {
   contaFundosnet?: string
   /** valor da coluna "Cliente" no quadro interno (ex.: "ID", "RX ASSET (BLUEWAVE)") */
   clienteInterno?: string
+  /**
+   * Conferência antes de publicar: no cadastro da CVM, o fundo precisa ter um destes CNPJs no papel indicado
+   * (administrador, para as administradoras; gestor, para clientes que são gestoras — ex.: RX, Solis).
+   */
+  cvm?: { papel: "administrador" | "gestor"; cnpjs: string[] }
   monday?: MondayAdmCfg
   pastas: {
     /** pasta da administradora dentro do trimestre (ex.: "QI TECH"); o pacote é montado nela */

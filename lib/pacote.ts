@@ -17,6 +17,7 @@ import { conferirProtocolos } from "./protocolos"
 import { criarZipComNomes } from "./zip"
 import { formatarCnpj } from "./fundosnet/comum"
 import { nomeBase } from "./vfs"
+import { conferidorFresco, textoVeredicto, type Conferidor } from "./conferencia"
 
 /**
  * Pacote do trimestre por administradora:
@@ -38,7 +39,7 @@ export type ConteudoPacote = {
   /** motivos que bloqueiam a geração (o botão só libera sem nenhum) */
   bloqueios: string[]
   /** detalhes por arquivo dos bloqueios (para o relatório da execução) */
-  problemas: { arquivo: string; fundo: string; cnpj: string | null; detalhe: string; tipo: "SEM_CNPJ" | "DUPLICADO" | "SEM_PROTOCOLO" }[]
+  problemas: { arquivo: string; fundo: string; cnpj: string | null; detalhe: string; tipo: "SEM_CNPJ" | "DUPLICADO" | "SEM_PROTOCOLO" | "DIVERGENTE" }[]
 }
 
 function fontesRelatorios(cfg: Config, adm: AdministradoraCfg): ArquivoCvm[] {
@@ -74,7 +75,11 @@ function verificar(lista: ArquivoCvm[], rotulo: string, c: ConteudoPacote) {
   return [...porCnpj.values()].filter((a) => a.length === 1).map((a) => a[0])
 }
 
-export function montarConteudo(cfg: Config, adm: AdministradoraCfg): ConteudoPacote {
+/**
+ * `conf`: conferência CVM × Monday — fundo divergente (e não liberado) segura o pacote, como um CNPJ duplicado.
+ * Sem `conf` (null) a conferência fica de fora (pré-checagem rápida; a execução sempre confere).
+ */
+export function montarConteudo(cfg: Config, adm: AdministradoraCfg, conf: Conferidor | null = null): ConteudoPacote {
   const c: ConteudoPacote = { relatorios: [], nix: [], protocolos: [], bloqueios: [], problemas: [] }
   const usaFnet = adm.canais.includes("fundosnet")
 
@@ -83,6 +88,17 @@ export function montarConteudo(cfg: Config, adm: AdministradoraCfg): ConteudoPac
 
   const nix = verificar((adm.pastas.nix ?? []).flatMap((p) => listarPdfs(resolverPasta(cfg, p))), "Relatório NIX", c)
   c.nix = nix.map((a) => ({ origem: a.arquivo, nome: nomeNixPadrao(cfg, a.cnpj!, a.fundo), cnpj: a.cnpj, fundo: a.fundo }))
+
+  if (conf?.estado === "pronto") {
+    // relatório e NIX do mesmo fundo: uma linha só por CNPJ
+    const vistos = new Set<string>()
+    for (const a of [...relatorios, ...nix]) {
+      if (!a.cnpj || vistos.has(a.cnpj)) continue
+      vistos.add(a.cnpj)
+      const v = conf.veredicto(a.cnpj)
+      if (!v.ok && !conf.liberar.has(a.cnpj)) c.problemas.push({ arquivo: `${a.grupo}/${a.nome}`, fundo: a.fundo, cnpj: a.cnpj, tipo: "DIVERGENTE", detalhe: textoVeredicto(v) })
+    }
+  }
 
   if (usaFnet) {
     const conf = conferirProtocolos(cfg, adm)
@@ -106,6 +122,9 @@ export function montarConteudo(cfg: Config, adm: AdministradoraCfg): ConteudoPac
   if (conta("SEM_PROTOCOLO")) c.bloqueios.push(`${conta("SEM_PROTOCOLO")} publicado(s) sem protocolo`)
   if (conta("DUPLICADO")) c.bloqueios.push(`${conta("DUPLICADO")} PDF(s) com CNPJ duplicado`)
   if (conta("SEM_CNPJ")) c.bloqueios.push(`${conta("SEM_CNPJ")} PDF(s) sem CNPJ no nome`)
+  if (conta("DIVERGENTE")) c.bloqueios.push(`${conta("DIVERGENTE")} fundo(s) com divergência CVM × Monday`)
+  if (conf?.estado === "carregando") c.bloqueios.push("Conferindo CVM × Monday…")
+  if (conf?.estado === "erro") c.bloqueios.push(`Sem a conferência CVM × Monday: ${conf.erro}`)
   if (!c.relatorios.length && !c.nix.length) c.bloqueios.push("Nenhum relatório para empacotar")
   return c
 }
@@ -117,12 +136,14 @@ export type ResumoPacote = {
   nix: number
   protocolos: number
   pasta: string
+  /** a conferência CVM × Monday ainda está carregando (o pacote espera por ela) */
+  conferindo: boolean
   /** problemas por arquivo (até 200) — o que alguém precisa resolver na pasta */
   pendencias: ConteudoPacote["problemas"]
 }
 
-export function resumoPacote(cfg: Config, adm: AdministradoraCfg): ResumoPacote {
-  const c = montarConteudo(cfg, adm)
+export function resumoPacote(cfg: Config, adm: AdministradoraCfg, conf: Conferidor | null = null): ResumoPacote {
+  const c = montarConteudo(cfg, adm, conf)
   return {
     liberado: !c.bloqueios.length,
     bloqueios: c.bloqueios,
@@ -130,13 +151,19 @@ export function resumoPacote(cfg: Config, adm: AdministradoraCfg): ResumoPacote 
     nix: c.nix.length,
     protocolos: c.protocolos.length,
     pasta: pastaPacote(cfg, adm),
-    pendencias: c.problemas.slice(0, 200),
+    // divergências CVM × Monday aparecem no painel pela conferência (com o motivo completo), não aqui
+    pendencias: c.problemas.filter((p) => p.tipo !== "DIVERGENTE").slice(0, 200),
+    conferindo: conf?.estado === "carregando",
   }
 }
 
 /* ── execução ─────────────────────────────────────────────────────── */
 
-export type OpcoesPacote = { modo: "simular" | "enviar" }
+export type OpcoesPacote = {
+  modo: "simular" | "enviar"
+  /** CNPJs com divergência CVM × Monday liberados pela pessoa */
+  liberar?: string[]
+}
 
 /** Copia para a subpasta com o nome padrão e remove PDFs que não fazem mais parte do pacote (só dentro do _Pacote). */
 function sincronizarSubpasta(dir: string, entradas: Entrada[]) {
@@ -148,7 +175,8 @@ function sincronizarSubpasta(dir: string, entradas: Entrada[]) {
 
 export async function executarPacote(cfg: Config, adm: AdministradoraCfg, opts: OpcoesPacote, job: Job) {
   if (!adm.canais.includes("pacote") || !adm.monday) throw new Error(`${adm.nome} não tem pacote/board EXT configurado`)
-  const c = montarConteudo(cfg, adm)
+  job.log("Conferindo CVM × Monday…")
+  const c = montarConteudo(cfg, adm, await conferidorFresco(cfg, adm, opts.liberar))
   const pasta = pastaPacote(cfg, adm)
   job.total = opts.modo === "simular" ? c.relatorios.length + c.nix.length + c.protocolos.length + c.problemas.length : c.problemas.length + 2
   job.log(`${adm.nome}: ${c.relatorios.length} relatório(s) CVM, ${c.nix.length} NIX, ${c.protocolos.length} protocolo(s) — pasta ${pasta}`)

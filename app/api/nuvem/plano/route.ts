@@ -21,9 +21,9 @@ export async function POST(req: Request) {
     const filtro = p.filtro?.trim() || undefined
     const plano = await noRetrato(retrato, () =>
       comCacheDeListagem(() => {
-        if (p.tipo === "fundosnet") return planejarFnet(cfg, adm, p.modo, filtro, limite)
+        if (p.tipo === "fundosnet") return planejarFnet(cfg, adm, p.modo, filtro, limite, p.liberar)
         if (p.tipo === "interno") return planejarInternoNuvem(cfg, adm, filtro, limite)
-        if (p.tipo === "pacote") return planejarPacote(cfg, adm)
+        if (p.tipo === "pacote") return planejarPacote(cfg, adm, p.liberar)
         throw new Error(`Tipo não disponível no app publicado: ${p.tipo}`)
       })
     )

@@ -19,33 +19,61 @@ export type OpcoesInterno = { modo: "simular" | "enviar"; limite?: number; filtr
 export type StatusInternoCliente = { itens: number; comProtocolo: number; comRelatorio: number }
 export type StatusInterno = { porCliente: Record<string, StatusInternoCliente>; atualizadoEm?: string; carregando: boolean; erro?: string }
 
-const gi = globalThis as unknown as { __statusInterno?: { quando: number; porCliente: Record<string, StatusInternoCliente>; erro?: string } | null }
+type LeituraInterno = {
+  porCliente: Record<string, StatusInternoCliente>
+  /** CNPJ → valores da coluna "Cliente" dos itens com esse CNPJ no grupo do trimestre (conferência CVM × Monday) */
+  clientes: Record<string, string[]>
+}
+const gi = globalThis as unknown as { __statusInterno?: ({ quando: number; erro?: string } & LeituraInterno) | null }
 const TTL_INTERNO_MS = 60_000
 
-async function lerInterno(cfg: Config) {
+/** Lê o grupo do trimestre no quadro interno (lança erro se o Monday falhar). */
+async function lerQuadroInterno(cfg: Config): Promise<LeituraInterno> {
   const int = cfg.monday.interno!
+  const mc = MondayClient.doEnv()
+  const [board] = await mc.boards([int.boardId])
+  const grupo = board && acharGrupo(board.groups, int.grupo)
+  if (!grupo) throw new Error(`Grupo "${int.grupo}" não encontrado no quadro interno`)
+  const colunas = [int.colunaCnpj, int.colunaProtocolo, ...(int.colunaCliente ? [int.colunaCliente] : []), ...(int.colunaRelatorio ? [int.colunaRelatorio] : [])]
+  const itens = await mc.itensBrutos(int.boardId, grupo.id, colunas)
+  const porCliente: Record<string, StatusInternoCliente> = {}
+  const clientes: Record<string, string[]> = {}
+  for (const it of itens) {
+    const cli = (int.colunaCliente ? it.valores[int.colunaCliente]?.text : "")?.trim().toUpperCase() || "—"
+    const s = (porCliente[cli] ??= { itens: 0, comProtocolo: 0, comRelatorio: 0 })
+    s.itens++
+    if (nomesDeArquivos(it.valores[int.colunaProtocolo]?.value).length) s.comProtocolo++
+    if (int.colunaRelatorio && nomesDeArquivos(it.valores[int.colunaRelatorio]?.value).length) s.comRelatorio++
+    const cnpj = soDigitos(it.valores[int.colunaCnpj]?.text ?? "")
+    if (cnpj.length === 14) (clientes[cnpj] ??= []).push(cli)
+  }
+  return { porCliente, clientes }
+}
+
+async function lerInterno(cfg: Config) {
   try {
-    const mc = MondayClient.doEnv()
-    const [board] = await mc.boards([int.boardId])
-    const grupo = board && acharGrupo(board.groups, int.grupo)
-    if (!grupo) throw new Error(`Grupo "${int.grupo}" não encontrado no quadro interno`)
-    const colunas = [int.colunaProtocolo, ...(int.colunaCliente ? [int.colunaCliente] : []), ...(int.colunaRelatorio ? [int.colunaRelatorio] : [])]
-    const itens = await mc.itensBrutos(int.boardId, grupo.id, colunas)
-    const porCliente: Record<string, StatusInternoCliente> = {}
-    for (const it of itens) {
-      const cli = (int.colunaCliente ? it.valores[int.colunaCliente]?.text : "")?.trim().toUpperCase() || "—"
-      const s = (porCliente[cli] ??= { itens: 0, comProtocolo: 0, comRelatorio: 0 })
-      s.itens++
-      if (nomesDeArquivos(it.valores[int.colunaProtocolo]?.value).length) s.comProtocolo++
-      if (int.colunaRelatorio && nomesDeArquivos(it.valores[int.colunaRelatorio]?.value).length) s.comRelatorio++
-    }
-    gi.__statusInterno = { quando: Date.now(), porCliente }
+    gi.__statusInterno = { quando: Date.now(), ...(await lerQuadroInterno(cfg)) }
   } catch (e) {
     // falha passageira (rede): mantém a última leitura boa e tenta de novo no próximo ciclo
     const anterior = gi.__statusInterno
     if (anterior && !anterior.erro && Object.keys(anterior.porCliente).length && Date.now() - anterior.quando < MANTER_LEITURA_MS) return
-    gi.__statusInterno = { quando: Date.now(), porCliente: anterior?.porCliente ?? {}, erro: e instanceof Error ? e.message : String(e) }
+    gi.__statusInterno = { quando: Date.now(), porCliente: anterior?.porCliente ?? {}, clientes: anterior?.clientes ?? {}, erro: e instanceof Error ? e.message : String(e) }
   }
+}
+
+/** Cliente(s) de cada CNPJ no quadro interno, lidos agora (antes de publicar). Lança erro se o Monday falhar. */
+export async function clientesInternoAgora(cfg: Config): Promise<Map<string, string[]>> {
+  if (!cfg.monday.interno) return new Map()
+  const leitura = await lerQuadroInterno(cfg)
+  gi.__statusInterno = { quando: Date.now(), ...leitura }
+  return new Map(Object.entries(leitura.clientes))
+}
+
+/** Para o painel: a última leitura (null enquanto o quadro não foi lido nenhuma vez). */
+export function clientesInternoEmCache(): { clientes: Map<string, string[]> | null; erro?: string } {
+  const c = gi.__statusInterno
+  if (!c || (!Object.keys(c.clientes ?? {}).length && c.erro)) return { clientes: null, erro: c?.erro }
+  return { clientes: new Map(Object.entries(c.clientes ?? {})) }
 }
 
 /** Nunca espera: devolve o último retrato e relê o quadro em segundo plano quando passa de 60 s (ou com `forcar`). */

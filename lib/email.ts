@@ -8,6 +8,7 @@ import { preencher, RAIZ, type AdministradoraCfg, type Config } from "./config"
 import type { Job } from "./jobs"
 import { loadSecrets } from "./secrets"
 import { criarZip, dividirEmLotes } from "./zip"
+import { conferidorFresco, textoVeredicto } from "./conferencia"
 
 /**
  * simular  — só planeja (quais PDFs em qual e-mail)
@@ -129,7 +130,16 @@ export async function emailOutlook(m: Mensagem, modo: Exclude<ModoEmail, "simula
 
 /* ── pipeline ─────────────────────────────────────────────────────── */
 
-export type OpcoesEmail = { modo: ModoEmail; limite?: number; filtro?: string; pastas?: string[]; /** sobrescreve destinatários (teste) */ para?: string[] }
+export type OpcoesEmail = {
+  modo: ModoEmail
+  limite?: number
+  filtro?: string
+  pastas?: string[]
+  /** sobrescreve destinatários (teste) */
+  para?: string[]
+  /** CNPJs com divergência CVM × Monday liberados pela pessoa */
+  liberar?: string[]
+}
 
 const escHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
 
@@ -156,6 +166,19 @@ export async function executarEmail(cfg: Config, adm: AdministradoraCfg, opts: O
     job.registrar({ arquivo: `${a.grupo}/${a.nome}`, fundo: a.fundo, cnpj: a.cnpj, status: "DUPLICADO", detalhe: `Fora do e-mail — mesmo CNPJ em: ${outros.join(", ")}` })
   }
   arquivos = arquivos.filter((a) => !duplicados.includes(a))
+
+  // conferência CVM × Monday: fundo de outro administrador/cliente não vai no e-mail
+  const conf = await conferidorFresco(cfg, adm, opts.liberar)
+  if (conf?.estado === "erro") {
+    if (opts.modo !== "simular") throw new Error(`${conf.erro} — sem a conferência CVM × Monday nenhum e-mail foi gerado`)
+    job.log(`⚠ Simulação sem a conferência CVM × Monday: ${conf.erro}`)
+  }
+  if (conf?.estado === "pronto") {
+    const fora = arquivos.filter((a) => a.cnpj && !conf.veredicto(a.cnpj).ok && !conf.liberar.has(a.cnpj))
+    for (const a of fora)
+      job.registrar({ arquivo: `${a.grupo}/${a.nome}`, fundo: a.fundo, cnpj: a.cnpj, status: "DIVERGENTE", detalhe: `Fora do e-mail — ${textoVeredicto(conf.veredicto(a.cnpj!))}` })
+    arquivos = arquivos.filter((a) => !fora.includes(a))
+  }
   if (!arquivos.length) {
     job.log(`${adm.nome}: nenhum PDF para enviar`)
     return

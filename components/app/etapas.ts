@@ -35,8 +35,24 @@ export function entreguesNaPasta(adm: AdmPainel) {
   return adm.fnet?.entregues.length ?? 0
 }
 
+/** Fundos que a conferência CVM × Monday segura (não são publicados até resolver ou liberar). */
+export function divergentes(adm: AdmPainel) {
+  return adm.conferencia?.divergentes ?? []
+}
+
+/** Divergentes que ainda estão na pasta de envio (e não foram entregues por outra pessoa). */
+export function divergentesAEnviar(adm: AdmPainel) {
+  const entregues = new Set((adm.fnet?.entregues ?? []).map((e) => e.arquivo))
+  return divergentes(adm).filter((d) => d.onde === "origem" && !entregues.has(d.arquivo))
+}
+
+/** Quantos dá para enviar à CVM agora: os pendentes menos os que a conferência segura. */
+export function enviaveis(adm: AdmPainel) {
+  return Math.max(0, pendentesReais(adm) - divergentesAEnviar(adm).length)
+}
+
 export function totalPendencias(adm: AdmPainel) {
-  return adm.pacote?.pendencias.length ?? 0
+  return (adm.pacote?.pendencias.length ?? 0) + divergentes(adm).length
 }
 
 function pacoteGerado(adm: AdmPainel) {
@@ -56,7 +72,8 @@ export function etapasDe(adm: AdmPainel, painel: Painel): Etapa[] {
   const etapas: Etapa[] = []
 
   if (adm.canais.includes("fundosnet")) {
-    const pend = pendentesReais(adm)
+    const pend = enviaveis(adm)
+    const div = divergentesAEnviar(adm).length
     const naPasta = entreguesNaPasta(adm)
     const pub = adm.publicados?.pdfs ?? 0
     etapas.push(
@@ -65,7 +82,9 @@ export function etapasDe(adm: AdmPainel, painel: Painel): Etapa[] {
         : adm.fnet?.erro
           ? { id: "fundosnet", titulo: "Envio CVM", estado: "erro", resumo: "falha ao conferir" }
           : pend > 0
-            ? { id: "fundosnet", titulo: "Envio CVM", estado: "acao", resumo: `${pend} a enviar` }
+            ? { id: "fundosnet", titulo: "Envio CVM", estado: "acao", resumo: `${pend} a enviar${div ? ` · ${div} divergente${div > 1 ? "s" : ""}` : ""}` }
+            : div > 0
+              ? { id: "fundosnet", titulo: "Envio CVM", estado: "aviso", resumo: `${div} divergente${div > 1 ? "s" : ""} CVM × Monday` }
             : naPasta > 0
               ? { id: "fundosnet", titulo: "Envio CVM", estado: "aviso", resumo: `${naPasta} entregue(s) na pasta` }
               : adm.semCnpj > 0
@@ -118,7 +137,9 @@ export function etapasDe(adm: AdmPainel, painel: Painel): Etapa[] {
         ? { id: "pacote", titulo: "Pacote EXT", estado: "rodando", resumo: "gerando zips…" }
         : m && !m.grupoExiste && !m.erro
           ? { id: "pacote", titulo: "Pacote EXT", estado: "bloqueado", resumo: `sem grupo “${m.grupo}”` }
-          : pacoteGerado(adm) && p.liberado
+          : p.conferindo && !p.liberado
+            ? { id: "pacote", titulo: "Pacote EXT", estado: "carregando", resumo: "conferindo CVM × Monday…" }
+            : pacoteGerado(adm) && p.liberado
             ? { id: "pacote", titulo: "Pacote EXT", estado: "feito", resumo: "zips anexados" }
             : !n
               ? { id: "pacote", titulo: "Pacote EXT", estado: "vazio", resumo: "sem relatórios" }
@@ -150,13 +171,15 @@ export function proximaAcao(adm: AdmPainel, painel: Painel): ProximaAcao {
   if (rodando) return { tipo: "ver", href: `/execucoes/${rodando.id}`, rotulo: "Acompanhar execução" }
 
   if (adm.canais.includes("fundosnet")) {
-    const pend = pendentesReais(adm)
+    const pend = enviaveis(adm)
     if (pend > 0) return { tipo: "executar", canal: "fundosnet", modo: "enviar", rotulo: `Enviar ${pend} à CVM` }
     const organizar = entreguesNaPasta(adm) + (adm.coberturaProtocolos?.faltando.length ?? 0)
     if (organizar > 0) return { tipo: "executar", canal: "fundosnet", modo: "organizar", rotulo: `Organizar ${organizar}` }
   }
 
   const pend = totalPendencias(adm)
+  const div = divergentes(adm).length
+  if (pend > 0 && pend === div) return { tipo: "pendencias", rotulo: `Resolver ${div} divergência${div > 1 ? "s" : ""}` }
   if (pend > 0) return { tipo: "pendencias", rotulo: `Resolver ${pend} pendência${pend > 1 ? "s" : ""}` }
 
   const etapas = etapasDe(adm, painel)
@@ -191,14 +214,14 @@ export function grupoDe(adm: AdmPainel, painel: Painel): Grupo {
 export function indicadores(painel: Painel) {
   const adms = painel.administradoras
   const fnet = adms.filter((a) => a.canais.includes("fundosnet"))
-  const aEnviar = fnet.reduce((s, a) => s + pendentesReais(a), 0)
+  const aEnviar = fnet.reduce((s, a) => s + enviaveis(a), 0)
   const protFaltando = fnet.reduce((s, a) => s + (a.coberturaProtocolos?.faltando.length ?? 0) + entreguesNaPasta(a), 0)
   const pendencias = adms.reduce((s, a) => s + totalPendencias(a), 0)
   const comPacote = adms.filter((a) => a.pacote && (a.pacote.relatorios + a.pacote.nix > 0))
   const prontos = comPacote.filter((a) => etapasDe(a, painel).find((e) => e.id === "pacote")?.estado === "acao").length
   const gerados = comPacote.filter((a) => etapasDe(a, painel).find((e) => e.id === "pacote")?.estado === "feito").length
   return {
-    aEnviar: { valor: aEnviar, onde: fnet.filter((a) => pendentesReais(a) > 0).map((a) => a.nome) },
+    aEnviar: { valor: aEnviar, onde: fnet.filter((a) => enviaveis(a) > 0).map((a) => a.nome) },
     protFaltando: { valor: protFaltando, onde: fnet.filter((a) => (a.coberturaProtocolos?.faltando.length ?? 0) + entreguesNaPasta(a) > 0).map((a) => a.nome) },
     pendencias: { valor: pendencias, onde: adms.filter((a) => totalPendencias(a) > 0).map((a) => a.nome) },
     pacotes: { prontos, gerados, total: comPacote.length },

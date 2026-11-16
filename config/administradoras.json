@@ -41,6 +41,7 @@
     {
       "id": "ID",
       "nome": "ID Corretora",
+      "cvm": { "papel": "administrador", "cnpjs": ["16695922000109"] },
       "canais": ["fundosnet", "interno", "pacote"],
       "contaFundosnet": "ID",
       "clienteInterno": "ID",
@@ -56,6 +57,7 @@
     {
       "id": "LIMINE",
       "nome": "Limine",
+      "cvm": { "papel": "administrador", "cnpjs": ["24361690000172"] },
       "canais": ["fundosnet", "interno", "pacote"],
       "contaFundosnet": "LIMINE_AZUMI",
       "clienteInterno": "LIMINE",
@@ -70,6 +72,7 @@
     {
       "id": "AZUMI",
       "nome": "Azumi",
+      "cvm": { "papel": "administrador", "cnpjs": ["40434681000110"] },
       "canais": ["fundosnet", "interno", "pacote"],
       "contaFundosnet": "LIMINE_AZUMI",
       "clienteInterno": "AZUMI",
@@ -90,6 +93,7 @@
     {
       "id": "PLANNER",
       "nome": "Planner",
+      "cvm": { "papel": "administrador", "cnpjs": ["00806535000154"] },
       "canais": ["interno", "pacote", "email"],
       "clienteInterno": "PLANNER",
       "monday": { "boardId": 18436310254 },
@@ -113,6 +117,7 @@
     {
       "id": "ATIVA",
       "nome": "Ativa",
+      "cvm": { "papel": "administrador", "cnpjs": ["33775974000104"] },
       "canais": ["email"],
       "pastas": {
         "raiz": "ATIVA",
@@ -128,6 +133,7 @@
     {
       "id": "INTRA",
       "nome": "Intra",
+      "cvm": { "papel": "administrador", "cnpjs": ["15489568000195"] },
       "canais": ["pacote"],
       "clienteInterno": "INTRA",
       "monday": { "boardId": 18393995551 },
@@ -136,6 +142,7 @@
     {
       "id": "SOLIS",
       "nome": "Solis",
+      "cvm": { "papel": "gestor", "cnpjs": ["17254708000171"] },
       "canais": ["pacote"],
       "clienteInterno": "SOLIS",
       "monday": { "boardId": 18421045500 },
@@ -144,6 +151,7 @@
     {
       "id": "DAYCOVAL",
       "nome": "Daycoval",
+      "cvm": { "papel": "administrador", "cnpjs": ["62232889000190"] },
       "canais": ["pacote"],
       "clienteInterno": "DAYCOVAL",
       "monday": { "boardId": 18439522583 },
@@ -152,6 +160,7 @@
     {
       "id": "QITECH",
       "nome": "QI Tech",
+      "cvm": { "papel": "administrador", "cnpjs": ["62285390000140"] },
       "canais": ["pacote"],
       "clienteInterno": "QI TECH",
       "monday": { "boardId": 18393897464 },
@@ -160,6 +169,7 @@
     {
       "id": "RX",
       "nome": "RX Asset (Bluewave)",
+      "cvm": { "papel": "gestor", "cnpjs": ["62390184000109"] },
       "canais": ["pacote"],
       "clienteInterno": "RX ASSET (BLUEWAVE)",
       "monday": { "boardId": 18419183100 },

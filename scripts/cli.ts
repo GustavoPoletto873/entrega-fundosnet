@@ -3,6 +3,8 @@
  *
  *   npm run cli -- config
  *   npm run cli -- arquivos  <ADM> [--pasta DIR]
+ *   npm run cli -- conferir  [ADM]                 (CVM × Monday: administrador/gestor na CVM e Cliente no quadro interno)
+ *   (fundosnet/pacote/email: fundo divergente fica de fora; --liberar CNPJ[,CNPJ] publica esses mesmo assim)
  *   npm run cli -- fundosnet <ADM> [--enviar] [--monday] [--limite N] [--filtro TXT] [--pasta DIR] [--visivel] [--organizar]
  *                 (--monday: depois do envio, anexa no board EXT os publicados que faltam)
  *                 (--organizar sem --enviar: não envia; salva protocolo e move p/ Publicados o que já foi entregue)
@@ -27,10 +29,12 @@ import { arquivosDaAdministradora, executarFundosNet, nomeProtocolo } from "../l
 import { FundosNetClient, formatarCnpj, soDigitos } from "../lib/fundosnet/client"
 import { executarMonday } from "../lib/monday"
 import { executarPacote, resumoPacote } from "../lib/pacote"
-import { executarInterno } from "../lib/interno"
+import { clientesInternoAgora, executarInterno } from "../lib/interno"
 import { executarEmail, verificarSmtp, type ModoEmail } from "../lib/email"
 import { criarZip, dividirEmLotes } from "../lib/zip"
 import { loadSecrets } from "../lib/secrets"
+import { conferirAdministradora } from "../lib/conferencia"
+import { cadastroCvm } from "../lib/cvm"
 
 type Args = { _: string[]; flags: Record<string, string | boolean> }
 
@@ -41,7 +45,7 @@ function parse(argv: string[]): Args {
     if (t.startsWith("--")) {
       const k = t.slice(2)
       const prox = argv[i + 1]
-      if (prox !== undefined && !prox.startsWith("--") && ["limite", "filtro", "pasta", "destino", "max-arquivos", "max-mb", "para"].includes(k)) {
+      if (prox !== undefined && !prox.startsWith("--") && ["limite", "filtro", "pasta", "destino", "max-arquivos", "max-mb", "para", "liberar"].includes(k)) {
         a.flags[k] = prox
         i++
       } else a.flags[k] = true
@@ -73,6 +77,8 @@ async function main() {
   const cfg = carregarConfig()
   const num = (k: string) => (flags[k] !== undefined ? Number(flags[k]) : undefined)
   const pastas = typeof flags.pasta === "string" ? [flags.pasta] : undefined
+  // --liberar CNPJ[,CNPJ]: publica mesmo com divergência CVM × Monday (só esses fundos)
+  const liberar = typeof flags.liberar === "string" ? flags.liberar.split(",") : undefined
 
   switch (cmd) {
     case "config": {
@@ -104,6 +110,27 @@ async function main() {
       return
     }
 
+    case "conferir": {
+      // só leitura: baixa o cadastro da CVM, lê o quadro interno e lista o que não pode ser publicado
+      const alvos = admId ? [administradora(cfg, admId)] : cfg.administradoras.filter((a) => a.cvm || a.clienteInterno)
+      let total = 0
+      // CVM e quadro interno lidos uma vez só para todas
+      const [cadastro, clientes] = await Promise.all([cadastroCvm(), clientesInternoAgora(cfg)])
+      for (const adm of alvos) {
+        const f = { cadastro, clientes: adm.clienteInterno ? clientes : null }
+        const r = conferirAdministradora(cfg, adm, f)
+        total += r.divergentes.length
+        const regra = adm.cvm ? `${adm.cvm.papel} ${adm.cvm.cnpjs.map(formatarCnpj).join("/")}` : "sem regra na CVM"
+        console.log(`\n${adm.id.padEnd(9)} ${r.conferidos} fundo(s) conferido(s) — ${regra}${adm.clienteInterno ? ` · Cliente "${adm.clienteInterno}"` : ""}`)
+        for (const d of r.divergentes)
+          console.log(`   ✗ ${formatarCnpj(d.cnpj)}  ${d.fundo}  [${d.pasta}]\n       ${d.motivos.join("\n       ")}${d.avisos.length ? `\n       ⚠ ${d.avisos.join(" · ")}` : ""}`)
+        for (const d of r.avisos) console.log(`   ⚠ ${formatarCnpj(d.cnpj)}  ${d.fundo}  [${d.pasta}] — ${d.avisos.join(" · ")}`)
+        if (!r.divergentes.length && !r.avisos.length) console.log("   tudo confere")
+      }
+      console.log(`\n${total} divergência(s) — esses fundos não são publicados até alguém resolver (ou liberar na execução)`)
+      return
+    }
+
     case "fundosnet": {
       const adm = administradora(cfg, admId)
       // --organizar sozinho: não envia; só protocolo + mover para Publicados o que já foi entregue
@@ -120,7 +147,7 @@ async function main() {
           executarFundosNet(
             cfg,
             adm,
-            { modo, limite: num("limite"), filtro: flags.filtro as string, pastas, visivel: !!flags.visivel, organizarJaEnviados: modo === "enviar" && !!flags.organizar },
+            { modo, limite: num("limite"), filtro: flags.filtro as string, pastas, visivel: !!flags.visivel, organizarJaEnviados: modo === "enviar" && !!flags.organizar, liberar },
             job
           ),
         { eco: true }
@@ -179,7 +206,7 @@ async function main() {
         "email",
         adm.id,
         modo,
-        (job) => executarEmail(cfg, adm, { modo, limite: num("limite"), filtro: flags.filtro as string, pastas, para }, job),
+        (job) => executarEmail(cfg, adm, { modo, limite: num("limite"), filtro: flags.filtro as string, pastas, para, liberar }, job),
         { eco: true }
       )
       resumoFinal(await pronto)
@@ -194,7 +221,7 @@ async function main() {
         if (!r.liberado) throw new Error(`Pacote bloqueado: ${r.bloqueios.join("; ")}`)
         await confirmar(`Vai gerar os zips de ${adm.nome} e anexá-los no board EXT (substitui o zip anterior).`, flags)
       }
-      const { pronto } = iniciarJob("pacote", adm.id, modo, (job) => executarPacote(cfg, adm, { modo }, job), { eco: true })
+      const { pronto } = iniciarJob("pacote", adm.id, modo, (job) => executarPacote(cfg, adm, { modo, liberar }, job), { eco: true })
       resumoFinal(await pronto)
       return
     }

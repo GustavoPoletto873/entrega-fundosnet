@@ -12,6 +12,7 @@ import type { ModoEmail } from "./email"
 import { iniciarJob, jobsAtivos, listarHistorico, type Job, type JobResumo } from "./jobs"
 import { loadSecrets } from "./secrets"
 import { naVercel } from "./rede"
+import { conferenciaPainel, conferidorDoPainel, lerLiberados, situacaoCvm, type ConferenciaPainel, type SituacaoCvm } from "./conferencia"
 import { existe, listar } from "./vfs"
 
 export type TipoExecucao = Canal
@@ -30,6 +31,8 @@ export type PedidoExecucao = {
   encadearMonday?: boolean
   /** obrigatório "ENVIAR" para qualquer entrega real */
   confirmacao?: string
+  /** CNPJs com divergência CVM × Monday que a pessoa liberou para publicar mesmo assim */
+  liberar?: string[]
 }
 
 export class ErroPedido extends Error {}
@@ -66,6 +69,7 @@ export function iniciarExecucao(p: PedidoExecucao): Job {
 
   const limite = p.limite && p.limite > 0 ? Math.floor(p.limite) : undefined
   const filtro = p.filtro?.trim() || undefined
+  const liberar = [...lerLiberados(p.liberar)]
 
   switch (p.tipo) {
     case "fundosnet": {
@@ -73,7 +77,7 @@ export function iniciarExecucao(p: PedidoExecucao): Job {
       const encadear = modo !== "simular" && !!p.encadearMonday && adm.canais.includes("interno")
       return iniciarJob("fundosnet", adm.id, modo, async (job) => {
         const { executarFundosNet } = await pipelineFnet()
-        await executarFundosNet(cfg, adm, { modo, limite, filtro, visivel: !!p.visivel, organizarJaEnviados: !!p.organizar }, job)
+        await executarFundosNet(cfg, adm, { modo, limite, filtro, visivel: !!p.visivel, organizarJaEnviados: !!p.organizar, liberar }, job)
         if (encadear && !job.cancelado) {
           // protocolos novos vão para o quadro interno; quem já tem é pulado
           const seguinte = iniciarJob("interno", adm.id, "enviar", (j) => executarInterno(cfg, adm, { modo: "enviar" }, j)).job
@@ -91,7 +95,7 @@ export function iniciarExecucao(p: PedidoExecucao): Job {
         const r = resumoPacote(cfg, adm)
         if (!r.liberado) throw new ErroPedido(`Pacote ainda bloqueado: ${r.bloqueios.join("; ")}`)
       }
-      return iniciarJob("pacote", adm.id, modo, (job) => executarPacote(cfg, adm, { modo }, job)).job
+      return iniciarJob("pacote", adm.id, modo, (job) => executarPacote(cfg, adm, { modo, liberar }, job)).job
     }
     case "monday": {
       const modo = p.modo as "simular" | "enviar"
@@ -100,7 +104,7 @@ export function iniciarExecucao(p: PedidoExecucao): Job {
     }
     case "email": {
       const modo = p.modo as ModoEmail
-      return iniciarJob("email", adm.id, modo, async (job) => (await pipelineEmail()).executarEmail(cfg, adm, { modo, limite, filtro }, job)).job
+      return iniciarJob("email", adm.id, modo, async (job) => (await pipelineEmail()).executarEmail(cfg, adm, { modo, limite, filtro, liberar }, job)).job
     }
   }
 }
@@ -128,6 +132,8 @@ export type AdmPainel = {
   monday: (StatusBoard & { pastas: string[]; pdfs: number; atualizadoEm?: string }) | null
   /** pacote do trimestre (zips para o board EXT): liberado só sem pendências */
   pacote: ResumoPacote | null
+  /** CVM × Monday: fundos que não podem ser publicados (administrador/gestor na CVM ou Cliente no Monday não batem) */
+  conferencia: ConferenciaPainel | null
   /** quadro interno (Lastro 2026): itens do cliente e quantos já têm protocolo / relatório */
   interno: (StatusInternoCliente & { atualizadoEm?: string; carregando: boolean; erro?: string }) | null
   email: { para: string[]; cc: string[] } | null
@@ -139,6 +145,8 @@ export type Painel = {
   nuvem: boolean
   trimestre: { rotulo: string; dataReferencia: string; grupoMonday: string; pastaBase: string; baseExiste: boolean }
   monday: { token: boolean; workspaceId?: number }
+  /** cadastro de fundos da CVM usado na conferência */
+  cvm: SituacaoCvm
   email: { remetente: string; transporte: string; senha: boolean }
   administradoras: AdmPainel[]
   emAndamento: JobResumo[]
@@ -203,7 +211,8 @@ async function montarPainelInterno(forcarMonday: boolean): Promise<Painel> {
       monday: a.monday
         ? { ...(boards[a.id] ?? { boardId: a.monday.boardId, grupo: grupoMonday(cfg, a), grupoExiste: false }), pastas: pastasMon, pdfs: pdfsMonday }
         : null,
-      pacote: a.canais.includes("pacote") ? resumoPacote(cfg, a) : null,
+      pacote: a.canais.includes("pacote") ? resumoPacote(cfg, a, conferidorDoPainel(cfg, a)) : null,
+      conferencia: conferenciaPainel(cfg, a),
       interno:
         a.canais.includes("interno") && a.clienteInterno
           ? {
@@ -221,6 +230,7 @@ async function montarPainelInterno(forcarMonday: boolean): Promise<Painel> {
     nuvem: naVercel(),
     trimestre: { ...cfg.trimestre, baseExiste: existe(resolverPasta(cfg, "")) },
     monday: { token: !!sec.raw.MONDAY_TOKEN, workspaceId: cfg.monday.workspaceId },
+    cvm: situacaoCvm(),
     email: { remetente: cfg.email.remetente, transporte: cfg.email.transporte, senha: !!sec.raw.SMTP_PASS },
     administradoras,
     emAndamento: historico.filter((h) => h.status === "rodando"),

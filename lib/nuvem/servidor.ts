@@ -7,6 +7,7 @@ import { MondayClient } from "../monday"
 import { SUBPASTAS, montarConteudo, zipsDoPacote } from "../pacote"
 import { conferirProtocolos } from "../protocolos"
 import { existe, relativoAoTrimestre } from "../vfs"
+import { conferidorDaExecucao, conferidorFresco, lerLiberados, textoVeredicto, type Veredicto } from "../conferencia"
 import type { ItemPlanoFnet, PastaParaVarrer, PlanoFnet, PlanoInternoNuvem, PlanoPacote } from "./comum"
 
 /** Caminho relativo à pasta do trimestre (com "/") — o que o navegador entende. */
@@ -37,7 +38,7 @@ export function pastasParaVarrer(cfg: Config): PastaParaVarrer[] {
 
 /* ── planos (rodam dentro de comRetrato) ── */
 
-export function planejarFnet(cfg: Config, adm: AdministradoraCfg, modo: string, filtro?: string, limite?: number): PlanoFnet {
+export async function planejarFnet(cfg: Config, adm: AdministradoraCfg, modo: string, filtro?: string, limite?: number, liberar?: string[]): Promise<PlanoFnet> {
   if (!adm.canais.includes("fundosnet")) throw new Error(`${adm.nome} não é entregue pelo Fundos.NET`)
   if (!["simular", "enviar", "organizar"].includes(modo)) throw new Error(`Modo inválido: ${modo}`)
   if (modo !== "simular" && (!adm.pastas.publicados || !adm.pastas.protocolos)) throw new Error(`${adm.id}: configure pastas.publicados e pastas.protocolos`)
@@ -50,6 +51,20 @@ export function planejarFnet(cfg: Config, adm: AdministradoraCfg, modo: string, 
   const pastaPub = adm.pastas.publicados ? resolverPasta(cfg, adm.pastas.publicados) : null
   const nomesProtocolo: Record<string, string> = {}
 
+  // conferência CVM × Monday antes de publicar (Organizar não envia nada: não precisa)
+  let conferir: ((cnpj: string) => Veredicto) | null = null
+  const avisosPlano: string[] = []
+  if (modo !== "organizar" && arquivos.length) {
+    try {
+      conferir = await conferidorDaExecucao(cfg, adm)
+    } catch (e) {
+      const m = e instanceof Error ? e.message : String(e)
+      if (modo === "enviar") throw new Error(`${m} — sem a conferência CVM × Monday nada é enviado`)
+      avisosPlano.push(`Simulação sem a conferência CVM × Monday: ${m}`)
+    }
+  }
+  const liberados = lerLiberados(liberar)
+
   const itens: ItemPlanoFnet[] = []
   for (const a of arquivos) {
     const base = { rel: rel(cfg, a.arquivo), nome: a.nome, fundo: a.fundo, cnpj: a.cnpj, temProtocolo: false, publicadosTemNome: false }
@@ -61,9 +76,16 @@ export function planejarFnet(cfg: Config, adm: AdministradoraCfg, modo: string, 
       itens.push({ ...base, acao: "registrar", status: "DUPLICADO", detalhe: "Mais de um PDF para este CNPJ — mantenha só um na pasta" })
       continue
     }
+    const v = conferir?.(a.cnpj)
+    if (v && !v.ok && !liberados.has(a.cnpj)) {
+      itens.push({ ...base, acao: "registrar", status: "DIVERGENTE", detalhe: `Não ${modo === "enviar" ? "enviado" : "seria enviado"}: ${textoVeredicto(v)}` })
+      continue
+    }
     nomesProtocolo[a.cnpj] = nomeProtocoloPadrao(cfg, a.cnpj)
+    const obs = v ? [...(v.ok ? [] : ["liberado apesar da divergência CVM × Monday"]), ...v.avisos].join(" · ") : ""
     itens.push({
       ...base,
+      ...(obs ? { observacao: obs } : {}),
       acao: "enviar",
       temProtocolo: !!pastaProt && !!acharPdfComCnpj(pastaProt, a.cnpj),
       publicadosTemNome: !!pastaPub && existe(path.join(/*turbopackIgnore: true*/ pastaPub, a.nome)),
@@ -83,6 +105,7 @@ export function planejarFnet(cfg: Config, adm: AdministradoraCfg, modo: string, 
     pastas: { publicados: pastaPub && rel(cfg, pastaPub), protocolos: pastaProt && rel(cfg, pastaProt) },
     nomesProtocolo,
     pausaEntreEnviosMs: cfg.fundosnet.pausaEntreEnviosMs,
+    avisos: avisosPlano,
     itens,
   }
 }
@@ -99,9 +122,9 @@ export async function planejarInternoNuvem(cfg: Config, adm: AdministradoraCfg, 
   }
 }
 
-export async function planejarPacote(cfg: Config, adm: AdministradoraCfg): Promise<PlanoPacote> {
+export async function planejarPacote(cfg: Config, adm: AdministradoraCfg, liberar?: string[]): Promise<PlanoPacote> {
   if (!adm.canais.includes("pacote") || !adm.monday) throw new Error(`${adm.nome} não tem pacote/board EXT configurado`)
-  const c = montarConteudo(cfg, adm)
+  const c = montarConteudo(cfg, adm, await conferidorFresco(cfg, adm, liberar))
   const conv = (l: typeof c.relatorios) => l.map((e) => ({ rel: rel(cfg, e.origem), nome: e.nome, cnpj: e.cnpj, fundo: e.fundo }))
   const [board] = await MondayClient.doEnv()
     .boards([adm.monday.boardId])

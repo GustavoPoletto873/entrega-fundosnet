@@ -15,6 +15,7 @@ export type StatusItem =
   | "DUPLICADO" // mais de um arquivo/item para o mesmo CNPJ
   | "FUNDO_NAO_ENCONTRADO" // Fundos.NET: conta sem acesso / CNPJ inexistente
   | "SEM_PROTOCOLO" // publicado sem protocolo na pasta
+  | "DIVERGENTE" // CVM × Monday: administrador/gestor na CVM ou Cliente no quadro interno não batem — não publicado
   | "ERRO"
 
 export type ResultadoItem = {

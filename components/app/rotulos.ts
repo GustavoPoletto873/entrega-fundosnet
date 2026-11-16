@@ -53,12 +53,18 @@ export const STATUS_ITEM: Record<StatusItem, { rotulo: string; tom: Tom; ajuda: 
   SEM_ITEM: { rotulo: "Sem item", tom: "aviso", ajuda: "Nenhum item do Monday com esse CNPJ no grupo do trimestre" },
   FUNDO_NAO_ENCONTRADO: { rotulo: "Fundo não encontrado", tom: "aviso", ajuda: "A conta do Fundos.NET não enxerga esse CNPJ" },
   SEM_PROTOCOLO: { rotulo: "Sem protocolo", tom: "aviso", ajuda: "Publicado sem protocolo na pasta — rode Organizar no Fundos.NET" },
+  DIVERGENTE: {
+    rotulo: "Divergente",
+    tom: "erro",
+    ajuda: "Na CVM o fundo é de outro administrador/gestor, ou no Monday é de outro cliente — não foi publicado. Resolva ou libere o fundo na execução.",
+  },
   ERRO: { rotulo: "Erro", tom: "erro", ajuda: "Veja o detalhe e o log" },
 }
 
 /** ordem de exibição nos filtros: problemas primeiro */
 export const ORDEM_STATUS: StatusItem[] = [
   "ERRO",
+  "DIVERGENTE",
   "DUPLICADO",
   "SEM_CNPJ",
   "SEM_ITEM",

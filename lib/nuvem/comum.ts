@@ -20,6 +20,8 @@ export type PedidoPlano = {
   modo: string
   filtro?: string
   limite?: number
+  /** CNPJs com divergência CVM × Monday que a pessoa liberou para publicar mesmo assim */
+  liberar?: string[]
   retrato: Retrato
 }
 
@@ -36,6 +38,8 @@ export type ItemPlanoFnet = {
   detalhe?: string
   temProtocolo: boolean
   publicadosTemNome: boolean
+  /** acrescentado ao detalhe do resultado (ex.: fundo liberado apesar da divergência, fundo em liquidação) */
+  observacao?: string
 }
 
 export type PlanoFnet = {
@@ -44,6 +48,8 @@ export type PlanoFnet = {
   /** nome padrão do protocolo por CNPJ */
   nomesProtocolo: Record<string, string>
   pausaEntreEnviosMs: number
+  /** avisos gerais do plano (vão para o log) */
+  avisos?: string[]
   itens: ItemPlanoFnet[]
 }
 
@@ -113,7 +119,7 @@ export type PlanoPacote = {
   nix: EntradaPacoteNuvem[]
   protocolos: EntradaPacoteNuvem[]
   bloqueios: string[]
-  problemas: { arquivo: string; fundo: string; cnpj: string | null; detalhe: string; tipo: "SEM_CNPJ" | "DUPLICADO" | "SEM_PROTOCOLO" }[]
+  problemas: { arquivo: string; fundo: string; cnpj: string | null; detalhe: string; tipo: "SEM_CNPJ" | "DUPLICADO" | "SEM_PROTOCOLO" | "DIVERGENTE" }[]
   zips: { nome: string; linha: string; entradas: { rel: string; nomeNoZip: string }[] }[]
   board: string
 }
