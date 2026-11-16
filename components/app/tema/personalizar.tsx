@@ -92,7 +92,7 @@ function Painel({ abaInicial }: { abaInicial: Aba }) {
   }
 
   return (
-    <SheetContent side="right" overlayClassName="bg-transparent backdrop-blur-none supports-backdrop-filter:backdrop-blur-none" className="w-full gap-0 data-[side=right]:w-full sm:max-w-md">
+    <SheetContent side="right" overlayClassName="bg-transparent backdrop-blur-none supports-backdrop-filter:backdrop-blur-none" className="w-full gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-md">
       <SheetHeader className="border-b border-border pb-3">
         <SheetTitle className="flex items-center gap-2">
           <PaletteIcon className="size-4" aria-hidden /> Personalizar
@@ -109,13 +109,13 @@ function Painel({ abaInicial }: { abaInicial: Aba }) {
           </TabsList>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <TabsContent value="aparencia" className="grid gap-6 p-4">
+          <TabsContent value="aparencia" className="grid grid-cols-1 gap-6 p-4">
             <Aparencia tema={tema} />
           </TabsContent>
-          <TabsContent value="administradoras" className="grid gap-4 p-4">
+          <TabsContent value="administradoras" className="grid grid-cols-1 gap-4 p-4">
             <Administradoras tema={tema} />
           </TabsContent>
-          <TabsContent value="inicio" className="grid gap-5 p-4">
+          <TabsContent value="inicio" className="grid grid-cols-1 gap-5 p-4">
             <PaginaInicial tema={tema} />
           </TabsContent>
         </div>
@@ -143,7 +143,7 @@ function Painel({ abaInicial }: { abaInicial: Aba }) {
 
 function Secao({ titulo, ajuda, children, acao }: { titulo: string; ajuda?: string; children: React.ReactNode; acao?: React.ReactNode }) {
   return (
-    <section className="grid gap-2.5">
+    <section className="grid grid-cols-1 gap-2.5">
       <div className="flex items-end gap-2">
         <div className="min-w-0 flex-1">
           <h3 className="text-[11px] font-medium tracking-[0.12em] text-muted-foreground uppercase">{titulo}</h3>
@@ -223,7 +223,7 @@ function Aparencia({ tema }: { tema: Tema }) {
                     })
                 }}
                 className={cn(
-                  "grid min-w-0 gap-1.5 rounded-lg border p-1.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  "grid min-w-0 grid-cols-1 content-start gap-1.5 rounded-lg border p-1.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   ativo ? "border-foreground/60 bg-accent/50" : "border-border hover:bg-accent/40"
                 )}
               >
@@ -239,9 +239,9 @@ function Aparencia({ tema }: { tema: Tema }) {
                     </span>
                   )}
                 </span>
-                <span className="px-0.5">
+                <span className="min-w-0 px-0.5">
                   <span className="block text-[13px] font-medium">{x.nome}</span>
-                  <span className="block truncate text-[11px] text-muted-foreground">{x.descricao}</span>
+                  <span className="line-clamp-2 block text-[11px] leading-snug text-muted-foreground">{x.descricao}</span>
                 </span>
               </button>
             )
@@ -399,11 +399,11 @@ function Administradoras({ tema }: { tema: Tema }) {
           </Button>
         )}
       </div>
-      <ul className="grid gap-3">
+      <ul className="grid grid-cols-1 gap-3">
         {adms.map((a) => {
           const c = tema.adms[a.id]
           return (
-            <li key={a.id} className="grid gap-2.5 rounded-lg border border-border p-2.5">
+            <li key={a.id} className="grid grid-cols-1 gap-2.5 rounded-lg border border-border p-2.5">
               <div className="flex items-center gap-2.5">
                 <PreviaAdm cor={c} />
                 <CampoPintura

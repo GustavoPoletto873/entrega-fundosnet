@@ -34,7 +34,7 @@ type Props = {
 export function CampoPintura({ rotulo, padraoTexto = "Padrão do tema", valor, padrao, onChange, tipos, semAlfa, aviso, className }: Props) {
   const atual = valor ?? padrao
   return (
-    <div className={cn("grid gap-1.5", className)}>
+    <div className={cn("grid grid-cols-1 gap-1.5", className)}>
       <div className="flex items-center gap-1.5">
         <Popover>
           <PopoverTrigger

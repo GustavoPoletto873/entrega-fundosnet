@@ -53,7 +53,7 @@ export function SeletorCor({ valor, onChange, tipos = TODOS, semAlfa }: PropsSel
   }
 
   return (
-    <div className="grid gap-3">
+    <div className="grid grid-cols-1 gap-3">
       {tipos.length > 1 && (
         <div className="grid rounded-lg bg-muted p-0.5" style={{ gridTemplateColumns: `repeat(${tipos.length}, minmax(0, 1fr))` }} role="tablist" aria-label="Tipo de cor">
           {tipos.map((t) => (
@@ -124,7 +124,7 @@ export function SeletorCor({ valor, onChange, tipos = TODOS, semAlfa }: PropsSel
       <Paleta filtro={filtro} atual={parada.cor} onEscolher={escolher} />
 
       {recentes.length > 0 && (
-        <div className="grid gap-1.5">
+        <div className="grid grid-cols-1 gap-1.5">
           <p className="text-[11px] text-muted-foreground">Recentes</p>
           <div className="flex flex-wrap gap-1.5">
             {recentes.map((h) => (
@@ -233,7 +233,7 @@ function ControlesGradiente({ p, sel, onSel, onChange }: { p: Pintura; sel: numb
     .join(", ")
 
   return (
-    <div className="grid gap-2.5">
+    <div className="grid grid-cols-1 gap-2.5">
       <div className="px-2">
         <div
           ref={barra}
@@ -484,7 +484,7 @@ function Espectro({ hex, onChange, onFim }: { hex: string; onChange: (hex: strin
   }
 
   return (
-    <div className="grid gap-2">
+    <div className="grid grid-cols-1 gap-2">
       <div
         ref={area}
         tabIndex={0}
@@ -549,14 +549,14 @@ function Paleta({ filtro, atual, onEscolher }: { filtro: string; atual: string; 
   }
 
   return (
-    <div className="grid gap-1">
+    <div className="grid grid-cols-1 gap-1">
       <div className={cn("grid gap-[3px] pr-2 text-center text-[9px] text-muted-foreground tabular-nums", colunas)} aria-hidden>
         <span />
         {PASSOS.map((p) => (
           <span key={p}>{p}</span>
         ))}
       </div>
-      <div ref={grade} className="grid max-h-52 gap-[3px] overflow-y-auto pr-1" role="grid" aria-label="Paleta de cores">
+      <div ref={grade} className="grid max-h-52 grid-cols-1 gap-[3px] overflow-y-auto pr-1" role="grid" aria-label="Paleta de cores">
         {linhas.map((linha, l) => (
           <div key={linha.id} className={cn("grid items-center gap-[3px]", colunas)} role="row">
             <span className="truncate text-[11px] text-muted-foreground" role="rowheader">
