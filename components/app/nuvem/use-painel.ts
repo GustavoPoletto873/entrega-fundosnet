@@ -26,6 +26,30 @@ function comExecucoesDaAba(p: Painel): Painel {
 }
 
 /**
+ * Publicado, cada atualização pode cair numa instância nova do servidor, que ainda não leu o quadro interno nem
+ * conferiu o Fundos.NET ("carregando", tudo zero). Nesse caso fica a leitura anterior, em vez de piscar.
+ */
+function manterLeituras(anterior: Painel | null, novo: Painel): Painel {
+  if (!anterior) return novo
+  return {
+    ...novo,
+    administradoras: novo.administradoras.map((a) => {
+      const antes = anterior.administradoras.find((x) => x.id === a.id)
+      if (!antes) return a
+      return {
+        ...a,
+        interno: a.interno && !a.interno.atualizadoEm && antes.interno?.atualizadoEm ? { ...antes.interno, carregando: a.interno.carregando } : a.interno,
+        // a conferência anterior só vale se a pasta "a enviar" não mudou
+        fnet:
+          a.fnet && !a.fnet.verificadoEm && antes.fnet?.verificadoEm && a.totalAEnviar === antes.totalAEnviar
+            ? { ...antes.fnet, verificando: a.fnet.verificando }
+            : a.fnet,
+      }
+    }),
+  }
+}
+
+/**
  * Painel ao vivo. No computador: GET /api/painel (o servidor lê o Drive).
  * Publicado: o navegador lê as pastas do Drive conectado e manda o retrato (POST).
  */
@@ -49,7 +73,7 @@ export function usePainel() {
       if (nuvem && drive.tipo === "conectado") return buscar(`/api/painel${sufixo}`, { retrato: await retratoDoDrive() })
       return buscar(`/api/painel${sufixo}`)
     })().then(
-      (dados) => vivo && setEstado({ dados, erro: null, carregando: false }),
+      (dados) => vivo && setEstado((s) => ({ dados: manterLeituras(s.dados, dados), erro: null, carregando: false })),
       (e) => vivo && setEstado((s) => ({ ...s, erro: e instanceof Error ? e.message : String(e), carregando: false }))
     )
     return () => {
