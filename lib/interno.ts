@@ -5,6 +5,7 @@ import { MANTER_LEITURA_MS, MondayClient, acharGrupo, nomesDeArquivos, type Item
 import { conferirProtocolos } from "./protocolos"
 import { formatarCnpj, soDigitos } from "./fundosnet/comum"
 import { fecharItemInterno } from "./nuvem/comum"
+import { emSegundoPlano, rodandoEmSegundoPlano } from "./segundo-plano"
 
 /**
  * Quadro interno (Lastro 2026): por fundo, anexa o protocolo (coluna "Protocolos") e — se configurada — o relatório,
@@ -18,7 +19,7 @@ export type OpcoesInterno = { modo: "simular" | "enviar"; limite?: number; filtr
 export type StatusInternoCliente = { itens: number; comProtocolo: number; comRelatorio: number }
 export type StatusInterno = { porCliente: Record<string, StatusInternoCliente>; atualizadoEm?: string; carregando: boolean; erro?: string }
 
-const gi = globalThis as unknown as { __statusInterno?: { quando: number; porCliente: Record<string, StatusInternoCliente>; erro?: string } | null; __statusInternoRodando?: Promise<void> | null }
+const gi = globalThis as unknown as { __statusInterno?: { quando: number; porCliente: Record<string, StatusInternoCliente>; erro?: string } | null }
 const TTL_INTERNO_MS = 60_000
 
 async function lerInterno(cfg: Config) {
@@ -52,11 +53,11 @@ export function statusInterno(cfg: Config, forcar = false): StatusInterno {
   if (!cfg.monday.interno) return { porCliente: {}, carregando: false }
   const c = gi.__statusInterno
   const velho = !c || forcar || Date.now() - c.quando > TTL_INTERNO_MS
-  if (velho && !gi.__statusInternoRodando) gi.__statusInternoRodando = lerInterno(cfg).finally(() => (gi.__statusInternoRodando = null))
+  if (velho) emSegundoPlano("quadro-interno", () => lerInterno(cfg))
   return {
     porCliente: c?.porCliente ?? {},
     atualizadoEm: c ? new Date(c.quando).toISOString() : undefined,
-    carregando: !!gi.__statusInternoRodando,
+    carregando: rodandoEmSegundoPlano("quadro-interno"),
     erro: c?.erro,
   }
 }

@@ -7,6 +7,7 @@ import { grupoMonday, pastasMonday, resolverPasta, type AdministradoraCfg, type 
 import type { Job } from "./jobs"
 import { loadSecrets } from "./secrets"
 import { criarZip } from "./zip"
+import { emSegundoPlano } from "./segundo-plano"
 
 const API = "https://api.monday.com/v2"
 const API_FILE = "https://api.monday.com/v2/file"
@@ -197,7 +198,7 @@ export type StatusBoard = {
 }
 
 type EntradaCache = { quando: number; valor: StatusBoard }
-const g = globalThis as unknown as { __statusMonday?: Map<string, EntradaCache>; __statusMondayRodando?: Promise<void> | null }
+const g = globalThis as unknown as { __statusMonday?: Map<string, EntradaCache> }
 const cacheStatus = (g.__statusMonday ??= new Map())
 const TTL_MS = 45_000
 /** Se a releitura falhar, a última leitura boa continua valendo por até 10 min (depois o erro aparece). */
@@ -267,10 +268,8 @@ export async function statusMonday(cfg: Config, forcar = false): Promise<Record<
   try {
     if (forcar || semCache.length) {
       await lerBoards(cfg, forcar ? alvos : semCache)
-    } else if (velhos.length && !g.__statusMondayRodando) {
-      g.__statusMondayRodando = lerBoards(cfg, velhos)
-        .catch(() => {})
-        .finally(() => (g.__statusMondayRodando = null))
+    } else if (velhos.length) {
+      emSegundoPlano("boards-ext", () => lerBoards(cfg, velhos))
     }
   } catch (e) {
     const erro = e instanceof Error ? e.message : String(e)

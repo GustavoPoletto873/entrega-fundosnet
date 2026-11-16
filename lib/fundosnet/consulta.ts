@@ -2,6 +2,7 @@ import { listarPdfs } from "../arquivos"
 import { resolverPasta, type Config } from "../config"
 import { loadSecrets, type Credencial } from "../secrets"
 import { FNET_BASE, SessaoExpirada, acharEntrega, lerResposta, paramsBusca, soDigitos, type Entrega } from "./comum"
+import { emSegundoPlano, rodandoEmSegundoPlano } from "../segundo-plano"
 
 /**
  * Consulta "Documentos Enviados" por HTTP puro (sem navegador): login com cookie e POST no mesmo endpoint
@@ -123,7 +124,6 @@ type Estado = {
   /** cnpj → instante da última consulta sem entrega */
   semEntrega: Map<string, number>
   verificadoEm?: number
-  rodando: Promise<void> | null
   erro?: string
 }
 
@@ -167,17 +167,18 @@ export function situacaoFundosnet(cfg: Config, admId: string): SituacaoFnet {
   const chave = `${adm.contaFundosnet}|${ref}`
   let est = estados.get(chave)
   if (!est) {
-    est = { confirmadas: new Map(), semEntrega: new Map(), rodando: null }
+    est = { confirmadas: new Map(), semEntrega: new Map() }
     estados.set(chave, est)
   }
+  const tarefa = `fundosnet|${chave}`
   const arquivos = adm.pastas.origem.flatMap((p) => listarPdfs(resolverPasta(cfg, p))).filter((a) => a.cnpj)
   const agora = Date.now()
   const aConferir = arquivos.filter((a) => !est.confirmadas.has(a.cnpj!) && agora - (est.semEntrega.get(a.cnpj!) ?? 0) > RECHECAR_MS)
 
-  if (aConferir.length && !est.rodando) {
+  if (aConferir.length) {
     const conta = adm.contaFundosnet
     const alvo = est
-    alvo.rodando = (async () => {
+    emSegundoPlano(tarefa, async () => {
       try {
         const fila = [...new Set(aConferir.map((a) => a.cnpj!))]
         const c = cliente(conta)
@@ -194,10 +195,8 @@ export function situacaoFundosnet(cfg: Config, admId: string): SituacaoFnet {
         alvo.erro = undefined
       } catch (e) {
         alvo.erro = e instanceof Error ? e.message : String(e)
-      } finally {
-        alvo.rodando = null
       }
-    })()
+    })
   }
 
   const entregues: EntregaArquivo[] = []
@@ -214,7 +213,7 @@ export function situacaoFundosnet(cfg: Config, admId: string): SituacaoFnet {
     pendentes,
     naoVerificados,
     verificadoEm: est.verificadoEm ? new Date(est.verificadoEm).toISOString() : undefined,
-    verificando: !!est.rodando,
+    verificando: rodandoEmSegundoPlano(tarefa),
     erro: est.erro,
   }
 }
