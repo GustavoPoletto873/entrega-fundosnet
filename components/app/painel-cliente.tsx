@@ -9,35 +9,25 @@ import {
   CheckCircle2Icon,
   CheckIcon,
   ChevronDownIcon,
+  ChevronRightIcon,
   CircleDotIcon,
   CopyIcon,
-  FileCheckIcon,
   FolderIcon,
   Loader2Icon,
   LockIcon,
   MinusIcon,
-  MoreHorizontalIcon,
   PackageIcon,
+  PlayIcon,
   RefreshCwIcon,
-  SendIcon,
   ShieldAlertIcon,
   TriangleAlertIcon,
   XIcon,
 } from "lucide-react"
 import { Button, buttonVariants } from "@/components/ui/button"
-import { Progress } from "@/components/ui/progress"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { cn } from "@/lib/utils"
 import type { AdmPainel, Painel, PastaInfo, TipoExecucao } from "@/lib/servico"
-import type { DivergenciaPainel } from "@/lib/conferencia"
 import { ExecutarDialog, type AlvoExecucao } from "./executar-dialog"
 import { usePainel } from "./nuvem/use-painel"
 import { useTema } from "./tema/use-tema"
@@ -45,17 +35,32 @@ import { CamadasAdm, MarcaAdm, estiloCartaoAdm } from "./tema/personalizar"
 import { CartaoDrive, PilulaDrive } from "./nuvem/cartao-drive"
 import { TIPOS_NUVEM, iniciarExecucaoNuvem } from "./nuvem/runner"
 import { StatusJobBadge } from "./status-badge"
-import { TIPO_ROTULO, dataCurtaFnet, formatarQuando, haQuanto, resumoContagem, rotuloModo } from "./rotulos"
-import { divergentes, etapasDe, grupoDe, indicadores, jobRodando, proximaAcao, type Etapa, type EstadoEtapa } from "./etapas"
+import { TIPO_ROTULO, formatarQuando, haQuanto, resumoContagem, rotuloModo } from "./rotulos"
+import {
+  contarProblemas,
+  etapasDe,
+  grupoDe,
+  problemasDe,
+  proximoPasso,
+  resumoGeral,
+  type Comando,
+  type Etapa,
+  type EstadoEtapa,
+  type GrupoProblema,
+  type Passo,
+} from "./etapas"
 
 /* ───────────────────────────────────────────────────────────────────── */
 
 export function PainelCliente() {
   const router = useRouter()
   const [alvo, setAlvo] = React.useState<AlvoExecucao | null>(null)
+  // administradora no painel lateral (o id, para os dados seguirem ao vivo); fechar mantém o id durante a animação
+  const [lateral, setLateral] = React.useState<{ id: string | null; aberto: boolean }>({ id: null, aberto: false })
+  const abrir = (id: string) => setLateral({ id, aberto: true })
+  const fechar = () => setLateral((l) => ({ ...l, aberto: false }))
   // sempre ao vivo (o servidor responde do cache e confere em segundo plano); publicado, o navegador lê o Drive
   const { dados: painel, erro, carregando, recarregar, drive } = usePainel()
-  const tema = useTema()
 
   async function simular(adm: AdmPainel, tipo: TipoExecucao) {
     try {
@@ -77,6 +82,12 @@ export function PainelCliente() {
     }
   }
 
+  // a confirmação abre por cima da página (o painel lateral fecha antes, para não empilhar duas janelas)
+  const executar = (adm: AdmPainel, c: Pick<Comando, "canal" | "modo">) => {
+    fechar()
+    setAlvo({ adm, tipo: c.canal, modoInicial: c.modo })
+  }
+
   const grupos = React.useMemo(() => {
     const g = { atencao: [] as AdmPainel[], emDia: [] as AdmPainel[], parado: [] as AdmPainel[] }
     if (painel) for (const a of painel.administradoras) g[grupoDe(a, painel)].push(a)
@@ -85,36 +96,18 @@ export function PainelCliente() {
 
   return (
     <div className="grid gap-8">
-      <header className="grid gap-4">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <p className="mb-2 text-xs tracking-[0.12em] text-muted-foreground uppercase">
-              Informe Trimestral · ref {painel?.trimestre.dataReferencia ?? "—"} · {painel?.trimestre.rotulo ?? ""}
-            </p>
-            <h1 className="text-4xl font-medium tracking-tight">
-              Painel <span className="font-serif font-normal italic text-muted-foreground">de entrega</span>
-            </h1>
-          </div>
-          <div className="flex items-center gap-3">
-            {painel && (
-              <span className="flex items-center gap-2 text-xs text-muted-foreground" title="Atualiza sozinho a cada 10 s">
-                <span className="size-1.5 animate-pulse rounded-full bg-ok" aria-hidden />
-                ao vivo · {new Date(painel.geradoEm).toLocaleTimeString("pt-BR")}
-              </span>
-            )}
-            <Button variant="outline" size="sm" onClick={() => recarregar("?forcar=1")} disabled={carregando}>
-              <RefreshCwIcon className={cn(carregando && "animate-spin")} />
-              Atualizar agora
-            </Button>
-          </div>
-        </div>
-        {painel && <Conexoes painel={painel} drive={painel.nuvem ? <PilulaDrive estado={drive} raiz={painel.trimestre.pastaBase} onMudou={() => recarregar()} /> : null} />}
-      </header>
+      <Cabecalho
+        painel={painel}
+        carregando={carregando}
+        onAtualizar={() => recarregar("?forcar=1")}
+        drive={painel?.nuvem ? <PilulaDrive estado={drive} raiz={painel.trimestre.pastaBase} onMudou={() => recarregar()} /> : null}
+        driveOk={!painel?.nuvem || drive.tipo === "conectado"}
+      />
 
       {erro && <Aviso tom="erro">Não foi possível carregar o painel: {erro}</Aviso>}
       {painel?.nuvem && drive.tipo !== "conectado" && <CartaoDrive estado={drive} raiz={painel.trimestre.pastaBase} onConectou={() => recarregar()} />}
       {painel?.nuvem && drive.tipo === "conectado" && !painel.trimestre.baseExiste && (
-        <Aviso tom="aviso">A pasta conectada não parece ser a do trimestre ({painel.trimestre.rotulo}). Troque a pasta no indicador “Drive” acima.</Aviso>
+        <Aviso tom="aviso">A pasta conectada não parece ser a do trimestre ({painel.trimestre.rotulo}). Troque a pasta em “Conexões”, no topo.</Aviso>
       )}
       {painel && !painel.nuvem && !painel.trimestre.baseExiste && (
         <Aviso tom="aviso">
@@ -125,61 +118,36 @@ export function PainelCliente() {
 
       {painel && (
         <>
-          <Indicadores painel={painel} />
-
-          {painel.emAndamento.length > 0 && (
-            <section className="grid gap-2" aria-label="Execuções em andamento">
-              {painel.emAndamento.map((j) => (
-                <Link
-                  key={j.id}
-                  href={`/execucoes/${j.id}`}
-                  className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-info/25 bg-info/5 px-4 py-3 transition-colors hover:bg-info/10"
-                >
-                  <Loader2Icon className="size-4 animate-spin text-info" aria-hidden />
-                  <span className="text-sm">
-                    {TIPO_ROTULO[j.tipo as TipoExecucao] ?? j.tipo} · <MarcaAdm cor={tema.adms[j.administradora]} className="inline-block" /> {j.administradora} ·{" "}
-                    {rotuloModo(j.modo)}
-                  </span>
-                  <Progress value={j.total ? (j.processados / j.total) * 100 : null} className="ml-auto w-40" />
-                  <span className="w-16 text-right font-mono text-xs text-muted-foreground">
-                    {j.processados}/{j.total || "?"}
-                  </span>
-                </Link>
-              ))}
-            </section>
-          )}
-
-          <Secao titulo="Precisa de você" contagem={grupos.atencao.length} vazio="Nada pendente agora.">
-            {grupos.atencao.map((a) => (
-              <LinhaAdm key={a.id} adm={a} painel={painel} onSimular={(t) => simular(a, t)} onExecutar={(t, m) => setAlvo({ adm: a, tipo: t, modoInicial: m })} />
-            ))}
-          </Secao>
-
-          {grupos.emDia.length > 0 && (
-            <Secao titulo="Em dia" contagem={grupos.emDia.length}>
-              {grupos.emDia.map((a) => (
-                <LinhaAdm key={a.id} adm={a} painel={painel} onSimular={(t) => simular(a, t)} onExecutar={(t, m) => setAlvo({ adm: a, tipo: t, modoInicial: m })} />
-              ))}
-            </Secao>
-          )}
-
-          {grupos.parado.length > 0 && (
-            <details className="group rounded-xl border border-dashed border-border">
-              <summary className="flex cursor-pointer items-center gap-3 px-4 py-3 text-sm text-muted-foreground marker:content-none">
-                <ChevronDownIcon className="size-4 transition-transform group-open:rotate-180" aria-hidden />
-                Sem relatórios neste trimestre
-                <span className="truncate text-xs">{grupos.parado.map((a) => a.nome).join(" · ")}</span>
-              </summary>
-              <div className="grid gap-3 px-3 pb-3">
-                {grupos.parado.map((a) => (
-                  <LinhaAdm key={a.id} adm={a} painel={painel} onSimular={(t) => simular(a, t)} onExecutar={(t, m) => setAlvo({ adm: a, tipo: t, modoInicial: m })} />
-                ))}
+          <section className="grid gap-2.5" aria-label="Precisa de você">
+            {grupos.atencao.length ? (
+              grupos.atencao.map((a) => <LinhaAdm key={a.id} adm={a} painel={painel} onAbrir={() => abrir(a.id)} onExecutar={(c) => executar(a, c)} />)
+            ) : (
+              <div className="cartao flex items-center gap-3 rounded-xl border border-ok/30 px-5 py-6 text-sm">
+                <CheckCircle2Icon className="size-5 text-ok" aria-hidden />
+                Nada para fazer agora. Quando chegar relatório novo na pasta, ele aparece aqui.
               </div>
-            </details>
+            )}
+          </section>
+
+          {(grupos.emDia.length > 0 || grupos.parado.length > 0) && (
+            <section className="grid gap-3 border-t border-border/60 pt-5 text-sm sm:grid-cols-2">
+              {grupos.emDia.length > 0 && (
+                <ListaCurta titulo="Em dia" adms={grupos.emDia} ok onAbrir={abrir} />
+              )}
+              {grupos.parado.length > 0 && <ListaCurta titulo="Sem relatórios neste trimestre" adms={grupos.parado} onAbrir={abrir} />}
+            </section>
           )}
         </>
       )}
 
+      <PainelAdm
+        id={lateral.id}
+        aberto={lateral.aberto}
+        painel={painel}
+        onClose={fechar}
+        onExecutar={executar}
+        onSimular={(adm, t) => (fechar(), simular(adm, t))}
+      />
       <ExecutarDialog alvo={alvo} painel={painel} onClose={() => setAlvo(null)} />
     </div>
   )
@@ -187,16 +155,98 @@ export function PainelCliente() {
 
 /* ── topo ──────────────────────────────────────────────────────────── */
 
-function Conexoes({ painel, drive }: { painel: Painel; drive: React.ReactNode }) {
+function Cabecalho({
+  painel,
+  carregando,
+  onAtualizar,
+  drive,
+  driveOk,
+}: {
+  painel: Painel | null
+  carregando: boolean
+  onAtualizar: () => void
+  drive: React.ReactNode
+  driveOk: boolean
+}) {
+  const r = painel ? resumoGeral(painel) : null
+  const precisam = painel ? painel.administradoras.filter((a) => grupoDe(a, painel) === "atencao").length : 0
+  const pct = r && r.ativos ? Math.round((r.emDia / r.ativos) * 100) : 0
+  return (
+    <header className="grid gap-5">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <p className="text-xs tracking-[0.12em] text-muted-foreground uppercase">
+          {painel ? `${painel.trimestre.rotulo} · ref ${painel.trimestre.dataReferencia}` : "Informe trimestral"}
+        </p>
+        <div className="flex items-center gap-1.5">
+          {painel && <Conexoes painel={painel} drive={drive} driveOk={driveOk} />}
+          {painel && (
+            <span className="hidden items-center gap-1.5 px-2 text-xs text-muted-foreground sm:flex" title="Atualiza sozinho a cada 10 s">
+              <span className="size-1.5 animate-pulse rounded-full bg-ok" aria-hidden />
+              {new Date(painel.geradoEm).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
+            </span>
+          )}
+          <Button variant="ghost" size="icon-sm" onClick={onAtualizar} disabled={carregando} title="Atualizar agora">
+            <RefreshCwIcon className={cn(carregando && "animate-spin")} />
+            <span className="sr-only">Atualizar agora</span>
+          </Button>
+        </div>
+      </div>
+
+      <div className="grid gap-3">
+        <h1 className="text-4xl font-medium tracking-tight">
+          {!r ? (
+            <>
+              Painel <span className="font-serif font-normal italic text-muted-foreground">de entrega</span>
+            </>
+          ) : precisam ? (
+            <>
+              {precisam} {precisam === 1 ? "cliente" : "clientes"}{" "}
+              <span className="font-serif font-normal italic text-muted-foreground">{precisam === 1 ? "precisa" : "precisam"} de você</span>
+            </>
+          ) : (
+            <>
+              Tudo <span className="font-serif font-normal italic text-muted-foreground">em dia</span>
+            </>
+          )}
+        </h1>
+        {r && r.ativos > 0 && (
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-muted-foreground">
+            <span className="flex items-center gap-2.5">
+              <span className="h-1.5 w-28 overflow-hidden rounded-full bg-ok/15" role="meter" aria-valuenow={r.emDia} aria-valuemin={0} aria-valuemax={r.ativos} aria-label="Clientes concluídos">
+                <span className="block h-full rounded-full bg-ok transition-[width]" style={{ width: `${pct}%` }} />
+              </span>
+              {r.emDia} de {r.ativos} concluídos
+            </span>
+            {r.passos > 0 && (
+              <span className="flex items-center gap-1.5">
+                <PlayIcon className="size-3.5 text-info" aria-hidden />
+                {r.passos} {r.passos === 1 ? "passo pronto" : "passos prontos"} para rodar
+              </span>
+            )}
+            {r.conferir > 0 && (
+              <span className="flex items-center gap-1.5">
+                <TriangleAlertIcon className="size-3.5 text-aviso" aria-hidden />
+                {r.conferir} {r.conferir === 1 ? "item" : "itens"} para conferir à mão
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+    </header>
+  )
+}
+
+/** Conexões num botão só: quieto quando está tudo ok, abre a lista ao clicar. */
+function Conexoes({ painel, drive, driveOk }: { painel: Painel; drive: React.ReactNode; driveOk: boolean }) {
   const fnet = painel.administradoras.filter((a) => a.credencial !== null)
   const credOk = fnet.filter((a) => a.credencial).length
   const ext = painel.administradoras.filter((a) => a.monday)
   const comGrupo = ext.filter((a) => a.monday?.grupoExiste).length
   const interno = painel.administradoras.find((a) => a.interno)?.interno
-  const pilulas = [
+  const itens = [
     { nome: "Fundos.NET", ok: credOk === fnet.length, texto: `${credOk}/${fnet.length} contas` },
-    { nome: "Boards EXT", ok: painel.monday.token, texto: painel.monday.token ? `${comGrupo}/${ext.length} com “${painel.trimestre.grupoMonday}”` : "sem token" },
-    { nome: "Quadro interno", ok: !!interno && !interno.erro, texto: interno?.erro ? "falha" : interno?.atualizadoEm ? `lido ${haQuanto(interno.atualizadoEm, painel.geradoEm)}` : "lendo…" },
+    { nome: "Boards EXT", ok: painel.monday.token, texto: painel.monday.token ? `${comGrupo}/${ext.length} com o grupo do trimestre` : "sem token" },
+    { nome: "Quadro interno", ok: !!interno && !interno.erro, texto: interno?.erro ? "falha ao ler" : interno?.atualizadoEm ? `lido ${haQuanto(interno.atualizadoEm, painel.geradoEm)}` : "lendo…" },
     {
       nome: "Cadastro CVM",
       ok: !!painel.cvm?.baixadoEm && !painel.cvm.copiaAntiga,
@@ -205,61 +255,407 @@ function Conexoes({ painel, drive }: { painel: Painel; drive: React.ReactNode })
         : painel.cvm?.erro
           ? "falha ao baixar"
           : "baixando…",
-      titulo: painel.cvm?.erro ?? "Cadastro de fundos da CVM (dados abertos) usado na conferência CVM × Monday",
     },
     { nome: "E-mail", ok: painel.email.senha, texto: painel.email.senha ? painel.email.remetente : "aguardando senha" },
   ]
+  const falhas = itens.filter((i) => !i.ok).length + (driveOk ? 0 : 1)
   return (
-    <ul className="flex flex-wrap gap-2" aria-label="Conexões">
-      {drive}
-      {pilulas.map((p) => (
-        <li key={p.nome} className="flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-xs" title={"titulo" in p ? p.titulo : undefined}>
-          {p.ok ? <CheckIcon className="size-3.5 text-ok" aria-hidden /> : <TriangleAlertIcon className="size-3.5 text-aviso" aria-hidden />}
-          <span className="font-medium">{p.nome}</span>
-          <span className="text-muted-foreground">{p.texto}</span>
-        </li>
-      ))}
-    </ul>
-  )
-}
-
-function Indicadores({ painel }: { painel: Painel }) {
-  const k = indicadores(painel)
-  const quem = (l: string[]) => (l.length ? l.join(", ") : "")
-  const tiles = [
-    { rotulo: "A enviar à CVM", valor: k.aEnviar.valor, sub: quem(k.aEnviar.onde) || "nada pendente", alerta: k.aEnviar.valor > 0, icone: SendIcon },
-    { rotulo: "Protocolos a organizar", valor: k.protFaltando.valor, sub: quem(k.protFaltando.onde) || "todos salvos", alerta: k.protFaltando.valor > 0, icone: FileCheckIcon },
-    { rotulo: "Pendências de arquivo", valor: k.pendencias.valor, sub: quem(k.pendencias.onde) || "nenhuma", alerta: k.pendencias.valor > 0, icone: TriangleAlertIcon },
-    {
-      rotulo: "Pacotes prontos para gerar",
-      valor: k.pacotes.prontos,
-      sub: `${k.pacotes.gerados} de ${k.pacotes.total} já anexados`,
-      alerta: false,
-      icone: PackageIcon,
-    },
-  ]
-  return (
-    <section className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Resumo">
-      {tiles.map((t) => (
-        <div key={t.rotulo} className="cartao min-w-0 rounded-xl border border-border px-3 py-3 sm:px-4 sm:py-3.5">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            {t.rotulo}
-            <t.icone className={cn("size-4", t.alerta ? "text-aviso" : "text-muted-foreground/60")} aria-hidden />
-          </div>
-          <div className={cn("mt-2 text-3xl leading-none font-semibold tabular-nums", !t.valor && "text-muted-foreground/60")}>{t.valor}</div>
-          <p className="mt-2 flex items-center gap-1.5 truncate text-xs text-muted-foreground" title={t.sub}>
-            {!t.alerta && t.rotulo !== "Pacotes prontos para gerar" && <CheckCircle2Icon className="size-3.5 shrink-0 text-ok" aria-hidden />}
-            {t.sub}
-          </p>
-        </div>
-      ))}
-    </section>
+    <Popover>
+      <PopoverTrigger
+        render={
+          <Button variant="ghost" size="sm" className={cn("gap-1.5 text-xs font-normal", falhas ? "text-aviso hover:text-aviso" : "text-muted-foreground")} />
+        }
+      >
+        {falhas ? <TriangleAlertIcon className="size-3.5" aria-hidden /> : <CheckIcon className="size-3.5 text-ok" aria-hidden />}
+        {falhas ? `${falhas} ${falhas === 1 ? "conexão pendente" : "conexões pendentes"}` : "Conexões ok"}
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-80">
+        <ul className="grid gap-1.5 [&>li]:w-full [&>li]:justify-start [&>li]:rounded-md [&>li]:border-0 [&>li]:bg-transparent [&>li]:px-1">
+          {drive}
+          {itens.map((p) => (
+            <li key={p.nome} className="flex items-center gap-2 px-1 py-0.5 text-xs">
+              {p.ok ? <CheckIcon className="size-3.5 shrink-0 text-ok" aria-hidden /> : <TriangleAlertIcon className="size-3.5 shrink-0 text-aviso" aria-hidden />}
+              <span className="font-medium">{p.nome}</span>
+              <span className="ml-auto truncate text-muted-foreground">{p.texto}</span>
+            </li>
+          ))}
+        </ul>
+      </PopoverContent>
+    </Popover>
   )
 }
 
 /* ── linha de administradora ───────────────────────────────────────── */
 
-function LinhaAdm({
+function LinhaAdm({ adm, painel, onAbrir, onExecutar }: { adm: AdmPainel; painel: Painel; onAbrir: () => void; onExecutar: (c: Comando) => void }) {
+  const cor = useTema().adms[adm.id]
+  const passo = proximoPasso(adm, painel)
+  const conferir = contarProblemas(adm)
+  const grave = (adm.conferencia?.divergentes.length ?? 0) > 0
+  const frase = passo.tipo === "nada" && conferir ? `${conferir} ${conferir === 1 ? "item" : "itens"} para conferir antes de seguir` : passo.frase
+
+  return (
+    // relative + isolate: a cor da administradora (faixa/fundo) fica em camadas atrás do conteúdo
+    <article
+      className="cartao relative isolate overflow-hidden rounded-xl border border-border transition-colors hover:border-foreground/25"
+      style={cor ? estiloCartaoAdm(cor) : undefined}
+    >
+      {cor && <CamadasAdm cor={cor} />}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5 py-3 pr-2 pl-4">
+        <button type="button" onClick={onAbrir} className="flex min-w-56 flex-1 items-center gap-4 text-left outline-none focus-visible:underline">
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center gap-2 text-[15px] font-medium">
+              <MarcaAdm cor={cor} />
+              {adm.nome}
+            </span>
+            <span className="flex min-w-0 items-center gap-1.5 text-[13px] text-muted-foreground">
+              {passo.tipo === "carregando" && <Loader2Icon className="size-3 shrink-0 animate-spin" aria-hidden />}
+              <span className="truncate">{frase}</span>
+            </span>
+          </span>
+          <MiniEtapas etapas={etapasDe(adm, painel)} />
+        </button>
+        <div className="ml-auto flex items-center gap-1.5">
+          {conferir > 0 && (
+            <button
+              type="button"
+              onClick={onAbrir}
+              className={cn(
+                "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs transition-colors",
+                grave ? "border-erro/35 text-erro hover:bg-erro/10" : "border-aviso/35 text-aviso hover:bg-aviso/10"
+              )}
+              title="Ver o que conferir"
+            >
+              {grave ? <ShieldAlertIcon className="size-3.5" aria-hidden /> : <TriangleAlertIcon className="size-3.5" aria-hidden />}
+              {conferir} para conferir
+            </button>
+          )}
+          <BotaoPasso passo={passo} onExecutar={onExecutar} />
+          <Button variant="ghost" size="icon-sm" onClick={onAbrir} title="Abrir detalhes" className="text-muted-foreground">
+            <ChevronRightIcon />
+            <span className="sr-only">Abrir detalhes de {adm.nome}</span>
+          </Button>
+        </div>
+      </div>
+      {passo.tipo === "ver" && (
+        <span className="absolute inset-x-0 bottom-0 h-0.5 bg-info/15" aria-hidden>
+          <span
+            className={cn("block h-full bg-info transition-[width]", !passo.progresso.total && "w-1/3 animate-pulse")}
+            style={passo.progresso.total ? { width: `${Math.round((passo.progresso.valor / passo.progresso.total) * 100)}%` } : undefined}
+          />
+        </span>
+      )}
+    </article>
+  )
+}
+
+const COR_ETAPA: Record<EstadoEtapa, string> = {
+  feito: "bg-ok",
+  acao: "bg-info",
+  aviso: "bg-aviso",
+  bloqueado: "bg-muted-foreground/25",
+  erro: "bg-erro",
+  vazio: "bg-border",
+  rodando: "bg-info animate-pulse",
+  carregando: "bg-muted-foreground/25 animate-pulse",
+}
+
+/** As etapas em tracinhos coloridos: dá para ver o andamento sem ler nada (o texto fica no título e no painel). */
+function MiniEtapas({ etapas }: { etapas: Etapa[] }) {
+  return (
+    <span className="hidden shrink-0 items-center gap-1 md:flex" aria-label={etapas.map((e) => `${e.titulo}: ${e.resumo}`).join("; ")} role="img">
+      {etapas.map((e) => (
+        <span key={e.id} className={cn("h-1.5 w-7 rounded-full", COR_ETAPA[e.estado])} title={`${e.titulo}: ${e.resumo}`} />
+      ))}
+    </span>
+  )
+}
+
+function BotaoPasso({ passo, onExecutar, className }: { passo: Passo; onExecutar: (c: Comando) => void; className?: string }) {
+  switch (passo.tipo) {
+    case "executar":
+      return (
+        <Button size="sm" className={cn("min-w-36 justify-center", className)} onClick={() => onExecutar(passo)}>
+          {passo.rotulo}
+          <ArrowRightIcon />
+        </Button>
+      )
+    case "ver":
+      return (
+        <Link href={passo.href} className={cn(buttonVariants({ size: "sm", variant: "outline" }), "min-w-36 justify-center border-info/40 text-info", className)}>
+          <Loader2Icon className="animate-spin" />
+          {passo.rotulo}
+          {passo.progresso.total > 0 && (
+            <span className="font-mono text-[11px] opacity-80">
+              {passo.progresso.valor}/{passo.progresso.total}
+            </span>
+          )}
+        </Link>
+      )
+    case "manual":
+      return (
+        <Button
+          size="sm"
+          variant="outline"
+          className={cn("min-w-36 justify-center", className)}
+          title={passo.frase}
+          onClick={() => passo.copiar && copiar(passo.copiar, `“${passo.copiar}” copiado — crie o grupo no Monday`)}
+        >
+          <CopyIcon />
+          {passo.rotulo}
+        </Button>
+      )
+    default:
+      return null
+  }
+}
+
+function ListaCurta({ titulo, adms, ok, onAbrir }: { titulo: string; adms: AdmPainel[]; ok?: boolean; onAbrir: (id: string) => void }) {
+  const tema = useTema()
+  return (
+    <div className="grid content-start gap-2">
+      <h2 className="text-[11px] font-medium tracking-[0.12em] text-muted-foreground uppercase">{titulo}</h2>
+      <ul className="flex flex-wrap gap-1.5">
+        {adms.map((a) => (
+          <li key={a.id}>
+            <button
+              type="button"
+              onClick={() => onAbrir(a.id)}
+              className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border px-3 text-xs text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground"
+            >
+              {ok ? <CheckIcon className="size-3.5 text-ok" aria-hidden /> : <MarcaAdm cor={tema.adms[a.id]} />}
+              {a.nome}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+/* ── painel lateral de uma administradora ──────────────────────────── */
+
+function PainelAdm({
+  id,
+  aberto,
+  painel,
+  onClose,
+  onExecutar,
+  onSimular,
+}: {
+  id: string | null
+  aberto: boolean
+  painel: Painel | null
+  onClose: () => void
+  onExecutar: (adm: AdmPainel, c: Pick<Comando, "canal" | "modo">) => void
+  onSimular: (adm: AdmPainel, t: TipoExecucao) => void
+}) {
+  const adm = painel?.administradoras.find((a) => a.id === id) ?? null
+  return (
+    <Sheet open={aberto && !!adm} onOpenChange={(v) => !v && onClose()}>
+      {adm && painel && <ConteudoAdm adm={adm} painel={painel} onExecutar={(c) => onExecutar(adm, c)} onSimular={(t) => onSimular(adm, t)} />}
+    </Sheet>
+  )
+}
+
+function ConteudoAdm({
+  adm,
+  painel,
+  onExecutar,
+  onSimular,
+}: {
+  adm: AdmPainel
+  painel: Painel
+  onExecutar: (c: Pick<Comando, "canal" | "modo">) => void
+  onSimular: (t: TipoExecucao) => void
+}) {
+  const cor = useTema().adms[adm.id]
+  const etapas = etapasDe(adm, painel)
+  const passo = proximoPasso(adm, painel)
+  const grupos = problemasDe(adm)
+  const n = grupos.reduce((s, g) => s + g.itens.length, 0)
+  const temDivergencia = grupos.some((g) => g.tom === "erro")
+
+  return (
+    <SheetContent side="right" className="w-full gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-lg">
+      <SheetHeader className="border-b border-border pr-12 pb-4">
+        <SheetTitle className="flex items-center gap-2 text-lg">
+          <MarcaAdm cor={cor} className="size-3" />
+          {adm.nome}
+        </SheetTitle>
+        <SheetDescription className="text-[13px]">{passo.tipo === "nada" && n ? `${n} ${n === 1 ? "item" : "itens"} para conferir antes de seguir` : passo.frase}</SheetDescription>
+        {(passo.tipo === "executar" || passo.tipo === "ver" || passo.tipo === "manual") && (
+          <div className="pt-3">
+            <BotaoPasso passo={passo} onExecutar={onExecutar} className="w-full sm:w-auto" />
+          </div>
+        )}
+      </SheetHeader>
+
+      <div className="grid flex-1 grid-cols-1 content-start gap-7 overflow-y-auto px-4 py-5">
+        <Bloco titulo="Passo a passo">
+          <ol className="grid grid-cols-1">
+            {etapas.map((e, i) => (
+              <LinhaEtapa
+                key={e.id}
+                e={e}
+                ultima={i === etapas.length - 1}
+                // o botão do topo já faz o próximo passo: não repete na etapa
+                repetido={passo.tipo === "executar" && e.comando?.canal === passo.canal && e.comando.modo === passo.modo}
+                onComando={onExecutar}
+              />
+            ))}
+          </ol>
+        </Bloco>
+
+        {n > 0 && (
+          <Bloco titulo={`Para conferir · ${n}`}>
+            <div className="grid grid-cols-1 gap-3">
+              {grupos.map((g) => (
+                <CaixaProblema key={g.id} g={g} />
+              ))}
+            </div>
+            {temDivergencia && (
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                Está certo assim? Na hora de executar dá para liberar o fundo só daquela vez.
+              </p>
+            )}
+          </Bloco>
+        )}
+
+        <details className="group grid grid-cols-1 gap-4">
+          <summary className="flex cursor-pointer items-center gap-1.5 text-[11px] font-medium tracking-[0.12em] text-muted-foreground uppercase marker:content-none hover:text-foreground">
+            <ChevronDownIcon className="size-3.5 -rotate-90 transition-transform group-open:rotate-0" aria-hidden />
+            Mais informações
+          </summary>
+          <MaisInformacoes adm={adm} painel={painel} onSimular={onSimular} onExecutar={onExecutar} />
+        </details>
+      </div>
+    </SheetContent>
+  )
+}
+
+function Bloco({ titulo, children }: { titulo: string; children: React.ReactNode }) {
+  return (
+    <section className="grid grid-cols-1 gap-3">
+      <h3 className="text-[11px] font-medium tracking-[0.12em] text-muted-foreground uppercase">{titulo}</h3>
+      {children}
+    </section>
+  )
+}
+
+const ESTADO: Record<EstadoEtapa, { icone: React.ElementType; cor: string; anel: string; rotulo: string }> = {
+  feito: { icone: CheckIcon, cor: "text-ok", anel: "border-ok/40 bg-ok/10", rotulo: "concluído" },
+  acao: { icone: CircleDotIcon, cor: "text-info", anel: "border-info/50 bg-info/10", rotulo: "pronto para rodar" },
+  aviso: { icone: TriangleAlertIcon, cor: "text-aviso", anel: "border-aviso/40 bg-aviso/10", rotulo: "atenção" },
+  bloqueado: { icone: LockIcon, cor: "text-muted-foreground", anel: "border-border bg-muted/40", rotulo: "esperando" },
+  erro: { icone: XIcon, cor: "text-erro", anel: "border-erro/40 bg-erro/10", rotulo: "erro" },
+  vazio: { icone: MinusIcon, cor: "text-muted-foreground/50", anel: "border-border/60", rotulo: "sem itens" },
+  rodando: { icone: Loader2Icon, cor: "text-info", anel: "border-info/50 bg-info/10", rotulo: "em andamento" },
+  carregando: { icone: Loader2Icon, cor: "text-muted-foreground", anel: "border-border", rotulo: "carregando" },
+}
+
+/** Uma etapa na vertical: bolinha de estado, o que falta numa frase e o botão que resolve (se houver). */
+function LinhaEtapa({ e, ultima, repetido, onComando }: { e: Etapa; ultima: boolean; repetido: boolean; onComando: (c: Comando) => void }) {
+  const s = ESTADO[e.estado]
+  const Icone = s.icone
+  return (
+    <li className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3">
+      <span className="flex flex-col items-center">
+        <span className={cn("grid size-7 shrink-0 place-items-center rounded-full border", s.anel)} title={s.rotulo}>
+          <Icone className={cn("size-3.5", s.cor, (e.estado === "rodando" || e.estado === "carregando") && "animate-spin")} aria-hidden />
+        </span>
+        {!ultima && <span aria-hidden className={cn("w-px flex-1", e.estado === "feito" ? "bg-ok/40" : "bg-border")} />}
+      </span>
+      <span className={cn("min-w-0 pt-1", !ultima && "pb-4")}>
+        <span className="block text-sm font-medium">{e.titulo}</span>
+        <span className="block text-[13px] text-muted-foreground">
+          <span className="sr-only">{s.rotulo}: </span>
+          {e.resumo}
+        </span>
+        {e.medidor && e.medidor.total > 0 && <Medidor {...e.medidor} />}
+      </span>
+      <span className="pt-0.5">
+        {e.comando && !repetido && (
+          <Button size="sm" variant="outline" onClick={() => onComando(e.comando!)}>
+            {e.comando.rotulo}
+          </Button>
+        )}
+      </span>
+    </li>
+  )
+}
+
+/** Medidor fino: trilha num tom mais claro da mesma cor do preenchimento. */
+function Medidor({ valor, total }: { valor: number; total: number }) {
+  const pct = Math.max(0, Math.min(100, Math.round((valor / total) * 100)))
+  return (
+    <span className="mt-1.5 flex items-center gap-2">
+      <span className="block h-1 w-28 overflow-hidden rounded-full bg-info/15" role="meter" aria-valuenow={valor} aria-valuemin={0} aria-valuemax={total}>
+        <span className="block h-full rounded-full bg-info" style={{ width: `${pct}%` }} />
+      </span>
+      <span className="font-mono text-[10.5px] text-muted-foreground">
+        {valor}/{total}
+      </span>
+    </span>
+  )
+}
+
+const VISIVEIS = 5
+
+/** Um tipo de problema: o que fazer numa frase e os itens (fundo + porquê), com os arquivos para achar na pasta. */
+function CaixaProblema({ g }: { g: GrupoProblema }) {
+  const [todos, setTodos] = React.useState(false)
+  const itens = todos ? g.itens : g.itens.slice(0, VISIVEIS)
+  return (
+    <section className={cn("overflow-hidden rounded-lg border", g.tom === "erro" ? "border-erro/30" : "border-aviso/30")}>
+      <header className={cn("grid gap-0.5 px-3 py-2.5", g.tom === "erro" ? "bg-erro/5" : "bg-aviso/5")}>
+        <h4 className={cn("flex items-center gap-2 text-[13px] font-medium", g.tom === "erro" ? "text-erro" : "text-aviso")}>
+          {g.tom === "erro" ? <ShieldAlertIcon className="size-3.5 shrink-0" aria-hidden /> : <TriangleAlertIcon className="size-3.5 shrink-0" aria-hidden />}
+          {g.titulo}
+          <span className="font-mono text-[11px] opacity-80">{g.itens.length}</span>
+        </h4>
+        <p className="text-xs leading-relaxed text-muted-foreground">{g.dica}</p>
+      </header>
+      <ul className="divide-y divide-border/60">
+        {itens.map((i) => (
+          <li key={i.chave} className="grid gap-0.5 px-3 py-2 text-xs" title={i.completo}>
+            <span className="flex min-w-0 items-baseline gap-2">
+              <span className="truncate text-[13px] text-foreground/90">{i.titulo}</span>
+              {i.cnpj && (
+                <button
+                  type="button"
+                  onClick={() => copiar(cnpjFormatado(i.cnpj!), "CNPJ copiado")}
+                  className="ml-auto shrink-0 font-mono text-[10.5px] text-muted-foreground hover:text-foreground"
+                  title="Copiar CNPJ"
+                >
+                  {cnpjFormatado(i.cnpj)}
+                </button>
+              )}
+            </span>
+            {(i.detalhe || i.nota) && (
+              <span className="text-muted-foreground">
+                {i.detalhe}
+                {i.nota && <span className="text-aviso"> · {i.nota}</span>}
+              </span>
+            )}
+            {i.arquivos.map((a) => (
+              <span key={a} className="truncate font-mono text-[10.5px] text-muted-foreground/80" title={a}>
+                {a}
+              </span>
+            ))}
+          </li>
+        ))}
+      </ul>
+      {g.itens.length > VISIVEIS && (
+        <button type="button" onClick={() => setTodos((v) => !v)} className="w-full border-t border-border/60 px-3 py-2 text-left text-xs text-muted-foreground hover:text-foreground">
+          {todos ? "Mostrar menos" : `Mostrar mais ${g.itens.length - VISIVEIS}`}
+        </button>
+      )}
+    </section>
+  )
+}
+
+function MaisInformacoes({
   adm,
   painel,
   onSimular,
@@ -268,242 +664,14 @@ function LinhaAdm({
   adm: AdmPainel
   painel: Painel
   onSimular: (t: TipoExecucao) => void
-  onExecutar: (t: TipoExecucao, modoInicial?: string) => void
+  onExecutar: (c: Pick<Comando, "canal" | "modo">) => void
 }) {
-  const [aberto, setAberto] = React.useState(false)
-  const cor = useTema().adms[adm.id]
-  const etapas = etapasDe(adm, painel)
-  const acao = proximaAcao(adm, painel)
-  const pend = adm.pacote?.pendencias.length ?? 0
-  const div = divergentes(adm).length
-  const detalhesId = `detalhes-${adm.id}`
-  // o que segura o pacote, sem repetir o que a faixa já diz (a enviar, divergências, conferindo)
-  const bloqueios = (adm.pacote?.bloqueios ?? []).filter((b) => !/a enviar|CVM × Monday/.test(b))
-
-  return (
-    // relative + isolate: a cor da administradora (faixa/fundo) fica em camadas atrás do conteúdo
-    <article className="cartao relative isolate overflow-hidden rounded-xl border border-border" style={cor ? estiloCartaoAdm(cor) : undefined}>
-      {cor && <CamadasAdm cor={cor} />}
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 pt-4">
-        {/* min-w-48: em tela estreita o nome fica inteiro e as ações descem para a linha de baixo */}
-        <div className="min-w-48 flex-1">
-          <h3 className="flex items-center gap-2 truncate text-base font-medium">
-            <MarcaAdm cor={cor} />
-            {adm.nome}
-          </h3>
-          <p className="truncate text-xs text-muted-foreground">{adm.canais.map((c) => TIPO_ROTULO[c]).join(" · ")}</p>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <BotaoAcao acao={acao} onExecutar={onExecutar} onPendencias={() => setAberto(true)} />
-          <MenuAcoes adm={adm} nuvem={painel.nuvem} onSimular={onSimular} onExecutar={onExecutar} />
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-expanded={aberto}
-            aria-controls={detalhesId}
-            onClick={() => setAberto((v) => !v)}
-            title={aberto ? "Esconder detalhes" : "Ver detalhes"}
-          >
-            <ChevronDownIcon className={cn("transition-transform", aberto && "rotate-180")} />
-            <span className="sr-only">Detalhes</span>
-          </Button>
-        </div>
-      </div>
-
-      <div className="px-4 pt-4 pb-4">
-        <TrilhaEtapas etapas={etapas} />
-      </div>
-
-      {div > 0 && !aberto && (
-        <button
-          type="button"
-          onClick={() => setAberto(true)}
-          className="flex w-full items-center gap-2 border-t border-erro/20 bg-erro/5 px-4 py-2 text-left text-xs text-erro hover:bg-erro/10"
-        >
-          <ShieldAlertIcon className="size-3.5 shrink-0" aria-hidden />
-          <span className="truncate">
-            {div} fundo{div > 1 ? "s" : ""} com divergência CVM × Monday — não {div > 1 ? "serão publicados" : "será publicado"}
-            <span className="text-erro/80"> ({divergentes(adm).slice(0, 3).map((d) => d.fundo).join(", ")}{div > 3 ? "…" : ""})</span>
-          </span>
-          <span className="ml-auto shrink-0 underline-offset-2 hover:underline">ver motivos</span>
-        </button>
-      )}
-      {pend > 0 && !aberto && (
-        <button
-          type="button"
-          onClick={() => setAberto(true)}
-          className="flex w-full items-center gap-2 border-t border-aviso/20 bg-aviso/5 px-4 py-2 text-left text-xs text-aviso hover:bg-aviso/10"
-        >
-          <TriangleAlertIcon className="size-3.5 shrink-0" aria-hidden />
-          <span className="truncate">{bloqueios.join(" · ") || `${pend} pendência(s)`}</span>
-          <span className="ml-auto shrink-0 underline-offset-2 hover:underline">ver arquivos</span>
-        </button>
-      )}
-
-      {aberto && <Detalhes id={detalhesId} adm={adm} painel={painel} />}
-    </article>
-  )
-}
-
-const ESTADO: Record<EstadoEtapa, { icone: React.ElementType; cor: string; anel: string; rotulo: string }> = {
-  feito: { icone: CheckIcon, cor: "text-ok", anel: "border-ok/40 bg-ok/10", rotulo: "concluído" },
-  acao: { icone: CircleDotIcon, cor: "text-info", anel: "border-info/50 bg-info/10", rotulo: "ação necessária" },
-  aviso: { icone: TriangleAlertIcon, cor: "text-aviso", anel: "border-aviso/40 bg-aviso/10", rotulo: "atenção" },
-  bloqueado: { icone: LockIcon, cor: "text-muted-foreground", anel: "border-border bg-muted/40", rotulo: "bloqueado" },
-  erro: { icone: XIcon, cor: "text-erro", anel: "border-erro/40 bg-erro/10", rotulo: "erro" },
-  vazio: { icone: MinusIcon, cor: "text-muted-foreground/50", anel: "border-border/60", rotulo: "sem itens" },
-  rodando: { icone: Loader2Icon, cor: "text-info", anel: "border-info/50 bg-info/10", rotulo: "em andamento" },
-  carregando: { icone: Loader2Icon, cor: "text-muted-foreground", anel: "border-border", rotulo: "carregando" },
-}
-
-/** Etapas lado a lado: ícone + trilho até a próxima etapa, texto embaixo (cabe sem cortar). */
-function TrilhaEtapas({ etapas }: { etapas: Etapa[] }) {
-  return (
-    <ol className="grid grid-cols-2 gap-x-4 gap-y-4 sm:grid-cols-[repeat(var(--n),minmax(0,1fr))] sm:gap-x-0" style={{ "--n": etapas.length } as React.CSSProperties} aria-label="Etapas">
-      {etapas.map((e, i) => {
-        const s = ESTADO[e.estado]
-        const Icone = s.icone
-        const ultima = i === etapas.length - 1
-        return (
-          <li key={e.id} className="min-w-0">
-            <div className="flex items-center">
-              <span className={cn("grid size-7 shrink-0 place-items-center rounded-full border", s.anel)} title={s.rotulo}>
-                <Icone className={cn("size-3.5", s.cor, (e.estado === "rodando" || e.estado === "carregando") && "animate-spin")} aria-hidden />
-              </span>
-              {!ultima && <span aria-hidden className={cn("mx-2 hidden h-px flex-1 sm:block", e.estado === "feito" ? "bg-ok/40" : "bg-border")} />}
-            </div>
-            <div className="mt-2 pr-4">
-              <span className="block text-xs font-medium">{e.titulo}</span>
-              <span className="line-clamp-2 block text-[11px] leading-snug text-muted-foreground" title={e.resumo}>
-                <span className="sr-only">{s.rotulo}: </span>
-                {e.resumo}
-              </span>
-              {e.medidor && e.medidor.total > 0 && <Medidor {...e.medidor} feito={e.estado === "feito"} />}
-            </div>
-          </li>
-        )
-      })}
-    </ol>
-  )
-}
-
-/** Medidor fino: trilha num tom mais claro da mesma cor do preenchimento. */
-function Medidor({ valor, total, feito }: { valor: number; total: number; feito: boolean }) {
-  const pct = Math.max(0, Math.min(100, Math.round((valor / total) * 100)))
-  return (
-    <span className={cn("mt-1.5 block h-1 w-full max-w-28 overflow-hidden rounded-full", feito ? "bg-ok/15" : "bg-info/15")} role="meter" aria-valuenow={valor} aria-valuemin={0} aria-valuemax={total}>
-      <span className={cn("block h-full rounded-full", feito ? "bg-ok" : "bg-info")} style={{ width: `${pct}%` }} />
-    </span>
-  )
-}
-
-function BotaoAcao({
-  acao,
-  onExecutar,
-  onPendencias,
-}: {
-  acao: ReturnType<typeof proximaAcao>
-  onExecutar: (t: TipoExecucao, modoInicial?: string) => void
-  onPendencias: () => void
-}) {
-  const largura = "min-w-44 justify-center"
-  switch (acao.tipo) {
-    case "executar":
-      return (
-        <Button size="sm" className={largura} onClick={() => onExecutar(acao.canal, acao.modo)}>
-          {acao.rotulo}
-          <ArrowRightIcon />
-        </Button>
-      )
-    case "pendencias":
-      return (
-        <Button size="sm" variant="outline" className={cn(largura, "border-aviso/40 text-aviso hover:bg-aviso/10 hover:text-aviso")} onClick={onPendencias}>
-          <TriangleAlertIcon />
-          {acao.rotulo}
-        </Button>
-      )
-    case "manual":
-      return (
-        <span className={cn("inline-flex h-7 items-center gap-1.5 rounded-md border border-aviso/30 px-2.5 text-xs text-aviso", largura)} title={acao.ajuda}>
-          <LockIcon className="size-3.5" aria-hidden />
-          {acao.rotulo}
-          <span className="sr-only">: {acao.ajuda}</span>
-        </span>
-      )
-    case "ver":
-      return (
-        <Link href={acao.href} className={cn(buttonVariants({ size: "sm", variant: "outline" }), largura, "border-info/40 text-info")}>
-          <Loader2Icon className="animate-spin" />
-          {acao.rotulo}
-        </Link>
-      )
-    default:
-      return (
-        <span className={cn("inline-flex h-7 items-center gap-1.5 px-2 text-xs text-muted-foreground", largura)}>
-          {acao.rotulo === "Em dia" ? <CheckCircle2Icon className="size-3.5 text-ok" aria-hidden /> : <MinusIcon className="size-3.5" aria-hidden />}
-          {acao.rotulo}
-        </span>
-      )
-  }
-}
-
-function MenuAcoes({
-  adm,
-  nuvem,
-  onSimular,
-  onExecutar,
-}: {
-  adm: AdmPainel
-  nuvem: boolean
-  onSimular: (t: TipoExecucao) => void
-  onExecutar: (t: TipoExecucao, modoInicial?: string) => void
-}) {
-  // pacote travado só por divergência CVM × Monday ainda abre: dá para liberar o fundo na execução
-  const travado = (t: TipoExecucao) => t === "pacote" && !adm.pacote?.liberado && (adm.pacote?.bloqueios ?? []).some((b) => !/divergência CVM × Monday/.test(b))
   // publicado: e-mail e Monday por fundo ainda só no app do computador
-  const soNoComputador = (t: TipoExecucao) => nuvem && !(TIPOS_NUVEM as readonly string[]).includes(t)
+  const disponivel = (t: TipoExecucao) => !painel.nuvem || (TIPOS_NUVEM as readonly string[]).includes(t)
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger render={<Button variant="ghost" size="icon" title="Mais ações" />}>
-        <MoreHorizontalIcon />
-        <span className="sr-only">Mais ações de {adm.nome}</span>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-60">
-        {adm.canais.map((t, i) => (
-          <React.Fragment key={t}>
-            {i > 0 && <DropdownMenuSeparator />}
-            <DropdownMenuGroup>
-              <DropdownMenuLabel>{TIPO_ROTULO[t]}</DropdownMenuLabel>
-              {soNoComputador(t) ? (
-                <DropdownMenuItem disabled>Só no app do computador, por enquanto</DropdownMenuItem>
-              ) : (
-                <>
-                  <DropdownMenuItem onClick={() => onSimular(t)}>Simular (não entrega nada)</DropdownMenuItem>
-                  {t === "fundosnet" && <DropdownMenuItem onClick={() => onExecutar(t, "organizar")}>Organizar entregues e protocolos</DropdownMenuItem>}
-                  <DropdownMenuItem onClick={() => onExecutar(t)} disabled={travado(t)}>
-                    {travado(t) ? "Gerar pacote (bloqueado)" : "Executar…"}
-                  </DropdownMenuItem>
-                </>
-              )}
-            </DropdownMenuGroup>
-          </React.Fragment>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  )
-}
-
-/* ── detalhes ──────────────────────────────────────────────────────── */
-
-function Detalhes({ id, adm, painel }: { id: string; adm: AdmPainel; painel: Painel }) {
-  const pend = adm.pacote?.pendencias ?? []
-  const entregues = adm.fnet?.entregues ?? []
-  const faltando = adm.coberturaProtocolos?.faltando ?? []
-  const div = divergentes(adm)
-  const rodando = jobRodando(adm, painel)
-  return (
-    <div id={id} className="grid gap-6 border-t border-border px-4 py-4 md:grid-cols-3">
-      <Coluna titulo="Pastas">
+    <div className="grid grid-cols-1 gap-6 pl-5">
+      <div className="grid grid-cols-1 gap-2">
+        <h4 className="text-xs text-muted-foreground">Pastas</h4>
         <ul className="flex flex-col gap-1.5">
           {adm.aEnviar.map((p) => (
             <LinhaPasta key={p.caminho} rotulo="A enviar" p={p} />
@@ -512,117 +680,52 @@ function Detalhes({ id, adm, painel }: { id: string; adm: AdmPainel; painel: Pai
           {adm.protocolos && <LinhaPasta rotulo="Protocolos" p={adm.protocolos} />}
           {adm.pacote && <LinhaCaminho rotulo="Pacote" caminho={adm.pacote.pasta} />}
         </ul>
-        {adm.fnet && adm.totalAEnviar > 0 && (
-          <p className="text-[11px] text-muted-foreground">
-            Fundos.NET {adm.fnet.verificando ? "conferindo agora…" : adm.fnet.verificadoEm ? `conferido ${haQuanto(adm.fnet.verificadoEm, painel.geradoEm)}` : "aguardando conferência…"}
-          </p>
-        )}
-      </Coluna>
+      </div>
 
-      <Coluna titulo={pend.length + entregues.length + faltando.length + div.length ? "O que resolver" : "Pendências"}>
-        {div.length > 0 && (
-          <Lista titulo={`${div.length} fundo(s) com divergência CVM × Monday — não ${div.length > 1 ? "serão publicados" : "será publicado"}`} tom="erro">
-            {div.map((d) => (
-              <ItemDivergencia key={`${d.pasta}/${d.arquivo}`} d={d} />
-            ))}
-          </Lista>
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-xs">
+        {adm.monday && (
+          <>
+            <dt className="text-muted-foreground">Board EXT</dt>
+            <dd className="truncate">
+              {adm.monday.board ?? adm.monday.boardId} · “{adm.monday.grupo}”
+              {!adm.monday.grupoExiste && !adm.monday.erro && <span className="text-aviso"> (grupo não existe)</span>}
+            </dd>
+          </>
         )}
-        {!pend.length && !entregues.length && !faltando.length && !div.length && (
-          <p className="flex items-center gap-1.5 text-xs text-ok">
-            <CheckCircle2Icon className="size-3.5" aria-hidden /> Nenhuma pendência de arquivo
-          </p>
+        {adm.interno?.atualizadoEm && (
+          <>
+            <dt className="text-muted-foreground">Quadro interno</dt>
+            <dd>
+              {adm.interno.itens} itens · {adm.interno.comProtocolo} com protocolo · {adm.interno.comRelatorio} com relatório
+            </dd>
+          </>
         )}
-        {entregues.length > 0 && (
-          <Lista titulo={`${entregues.length} já entregue(s) — PDF ainda na pasta`} tom="info">
-            {entregues.map((e) => (
-              <li key={e.arquivo} className="flex gap-2">
-                <span className="truncate">{e.fundo}</span>
-                <span className="ml-auto shrink-0 font-mono">{dataCurtaFnet(e.dataEntrega)}</span>
-              </li>
-            ))}
-          </Lista>
+        {adm.conferencia && (
+          <>
+            <dt className="text-muted-foreground">CVM × Monday</dt>
+            <dd className={cn(adm.conferencia.estado === "erro" && "text-erro")}>
+              {adm.conferencia.estado === "carregando"
+                ? "conferindo…"
+                : adm.conferencia.estado === "erro"
+                  ? `falha: ${adm.conferencia.erro}`
+                  : `${adm.conferencia.conferidos} fundos conferidos${adm.conferencia.regra ? ` · ${adm.conferencia.regra}` : ""}`}
+            </dd>
+          </>
         )}
-        {faltando.length > 0 && (
-          <Lista titulo={`${faltando.length} publicado(s) sem protocolo`} tom="aviso">
-            {faltando.map((f) => (
-              <li key={f} className="truncate">
-                {f}
-              </li>
-            ))}
-          </Lista>
+        {adm.email && (
+          <>
+            <dt className="text-muted-foreground">E-mail para</dt>
+            <dd className="break-all">{adm.email.para.join(", ") || "—"}</dd>
+          </>
         )}
-        {pend.length > 0 && (
-          <Lista titulo={`${pend.length} arquivo(s) bloqueando o pacote`} tom="aviso">
-            {pend.map((p, i) => (
-              <li key={`${p.arquivo}-${i}`} className="grid gap-0.5 border-b border-border/50 pb-1.5 last:border-0">
-                <span className="truncate font-mono text-[10.5px] text-foreground/90" title={p.arquivo}>
-                  {p.arquivo}
-                </span>
-                <span>{p.detalhe}</span>
-              </li>
-            ))}
-          </Lista>
-        )}
-      </Coluna>
+      </dl>
 
-      <Coluna titulo="Monday e histórico">
-        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
-          {adm.monday && (
-            <>
-              <dt className="text-muted-foreground">Board EXT</dt>
-              <dd className="truncate">
-                {adm.monday.board ?? adm.monday.boardId} · “{adm.monday.grupo}”
-                {!adm.monday.grupoExiste && !adm.monday.erro && <span className="text-aviso"> (grupo não existe)</span>}
-              </dd>
-              <dt className="text-muted-foreground">Zips no EXT</dt>
-              <dd className="truncate">
-                {[...(adm.monday.pacotes?.relatorios ?? []), ...(adm.monday.pacotes?.protocolos ?? [])].join(", ") || "nenhum ainda"}
-              </dd>
-            </>
-          )}
-          {adm.interno && (
-            <>
-              <dt className="text-muted-foreground">Quadro interno</dt>
-              <dd className={cn(adm.interno.erro && !adm.interno.atualizadoEm && "text-erro")}>
-                {adm.interno.atualizadoEm
-                  ? `${adm.interno.itens} itens · ${adm.interno.comProtocolo} com protocolo · ${adm.interno.comRelatorio} com relatório`
-                  : adm.interno.erro
-                    ? `falha ao ler: ${adm.interno.erro}`
-                    : "lendo o quadro…"}
-              </dd>
-            </>
-          )}
-          {adm.conferencia && (
-            <>
-              <dt className="text-muted-foreground">CVM × Monday</dt>
-              <dd className={cn(adm.conferencia.estado === "erro" && "text-erro", adm.conferencia.estado === "divergente" && "text-erro")} title={adm.conferencia.regra ?? undefined}>
-                {adm.conferencia.estado === "carregando"
-                  ? "conferindo…"
-                  : adm.conferencia.estado === "erro"
-                    ? `falha: ${adm.conferencia.erro}`
-                    : `${adm.conferencia.conferidos} fundo(s) conferido(s) · ${adm.conferencia.divergentes.length ? `${adm.conferencia.divergentes.length} divergente(s)` : "tudo confere"}`}
-                {adm.conferencia.regra && <span className="block truncate text-[11px] text-muted-foreground">{adm.conferencia.regra} na CVM</span>}
-              </dd>
-            </>
-          )}
-          {adm.email && (
-            <>
-              <dt className="text-muted-foreground">E-mail para</dt>
-              <dd className="break-all">{adm.email.para.join(", ") || "—"}</dd>
-            </>
-          )}
-        </dl>
-        <ul className="flex flex-col gap-1.5 border-t border-border pt-3">
-          {rodando && (
-            <li>
-              <Link href={`/execucoes/${rodando.id}`} className="text-xs text-info hover:underline">
-                Execução em andamento — acompanhar
-              </Link>
-            </li>
-          )}
+      <div className="grid grid-cols-1 gap-2">
+        <h4 className="text-xs text-muted-foreground">Últimas execuções</h4>
+        <ul className="flex flex-col gap-2">
           {adm.ultimas.slice(0, 4).map((j) => (
             <li key={j.id}>
-              <Link href={`/execucoes/${j.id}`} className="group grid grid-cols-[1fr_auto] items-center gap-x-2 text-xs">
+              <Link href={`/execucoes/${j.id}`} className="group grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 text-xs">
                 <span className="truncate text-muted-foreground group-hover:text-foreground">
                   {TIPO_ROTULO[j.tipo as TipoExecucao] ?? j.tipo} · {rotuloModo(j.modo)} · {formatarQuando(j.inicio)}
                 </span>
@@ -633,57 +736,26 @@ function Detalhes({ id, adm, painel }: { id: string; adm: AdmPainel; painel: Pai
           ))}
           {!adm.ultimas.length && <li className="text-xs text-muted-foreground">Nenhuma execução ainda.</li>}
         </ul>
-      </Coluna>
+      </div>
+
+      <div className="grid grid-cols-1 gap-2">
+        <h4 className="text-xs text-muted-foreground">Testar sem entregar nada</h4>
+        <div className="flex flex-wrap gap-1.5">
+          {adm.canais.map((t) => (
+            <Button key={t} size="xs" variant="outline" disabled={!disponivel(t)} onClick={() => onSimular(t)} title={disponivel(t) ? undefined : "Só no app do computador, por enquanto"}>
+              Simular {TIPO_ROTULO[t]}
+            </Button>
+          ))}
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {adm.canais.map((t) => (
+            <Button key={t} size="xs" variant="ghost" className="text-muted-foreground" disabled={!disponivel(t)} onClick={() => onExecutar({ canal: t, modo: "simular" })}>
+              {TIPO_ROTULO[t]} com opções…
+            </Button>
+          ))}
+        </div>
+      </div>
     </div>
-  )
-}
-
-function Coluna({ titulo, children }: { titulo: string; children: React.ReactNode }) {
-  return (
-    <section className="flex min-w-0 flex-col gap-3">
-      <h4 className="text-[10.5px] font-medium tracking-[0.12em] text-muted-foreground uppercase">{titulo}</h4>
-      {children}
-    </section>
-  )
-}
-
-function Lista({ titulo, tom, children }: { titulo: string; tom: "aviso" | "info" | "erro"; children: React.ReactNode }) {
-  return (
-    <div className="grid gap-1.5">
-      <p className={cn("text-xs", tom === "aviso" ? "text-aviso" : tom === "erro" ? "text-erro" : "text-info")}>{titulo}</p>
-      <ul className="flex max-h-56 flex-col gap-1.5 overflow-auto pr-1 text-[11px] text-muted-foreground">{children}</ul>
-    </div>
-  )
-}
-
-/** Um fundo que a conferência CVM × Monday segurou: o quê, onde está e por quê. */
-function ItemDivergencia({ d }: { d: DivergenciaPainel }) {
-  return (
-    <li className="grid gap-0.5 border-b border-border/50 pb-1.5 last:border-0">
-      <span className="flex min-w-0 items-baseline gap-2">
-        <span className="truncate font-medium text-foreground/90">{d.fundo}</span>
-        <button
-          type="button"
-          onClick={() => copiar(cnpjFormatado(d.cnpj), "CNPJ copiado")}
-          className="ml-auto shrink-0 font-mono text-[10.5px] hover:text-foreground"
-          title="Copiar CNPJ"
-        >
-          {cnpjFormatado(d.cnpj)}
-        </button>
-      </span>
-      <span className="truncate font-mono text-[10.5px]" title={`${d.pasta}/${d.arquivo}`}>
-        {d.onde === "publicados" ? "já publicado · " : d.onde === "nix" ? "NIX · " : ""}
-        {d.pasta}/{d.arquivo}
-      </span>
-      {d.motivos.map((m) => (
-        <span key={m} className="text-erro/90">
-          {m}
-        </span>
-      ))}
-      {d.avisos.map((m) => (
-        <span key={m}>⚠ {m}</span>
-      ))}
-    </li>
   )
 }
 
@@ -712,7 +784,7 @@ function LinhaPasta({ rotulo, p }: { rotulo: string; p: PastaInfo }) {
       <span className="w-20 shrink-0 text-muted-foreground">{rotulo}</span>
       <span className={cn("min-w-0 flex-1 truncate", !p.existe && "text-muted-foreground/60")}>{caminhoCurto(p.caminho)}</span>
       <span className="font-mono tabular-nums">{p.existe ? p.pdfs : "—"}</span>
-      <button type="button" onClick={() => copiar(p.caminho)} className="opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100" title="Copiar caminho">
+      <button type="button" onClick={() => copiar(p.caminho)} className="opacity-40 transition-opacity group-hover:opacity-100 focus:opacity-100" title="Copiar caminho">
         <CopyIcon className="size-3.5 text-muted-foreground" aria-hidden />
         <span className="sr-only">Copiar caminho de {rotulo}</span>
       </button>
@@ -726,7 +798,7 @@ function LinhaCaminho({ rotulo, caminho }: { rotulo: string; caminho: string }) 
       <PackageIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
       <span className="w-20 shrink-0 text-muted-foreground">{rotulo}</span>
       <span className="min-w-0 flex-1 truncate">{caminhoCurto(caminho)}</span>
-      <button type="button" onClick={() => copiar(caminho)} className="opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100" title="Copiar caminho">
+      <button type="button" onClick={() => copiar(caminho)} className="opacity-40 transition-opacity group-hover:opacity-100 focus:opacity-100" title="Copiar caminho">
         <CopyIcon className="size-3.5 text-muted-foreground" aria-hidden />
         <span className="sr-only">Copiar caminho do pacote</span>
       </button>
@@ -736,18 +808,6 @@ function LinhaCaminho({ rotulo, caminho }: { rotulo: string; caminho: string }) 
 
 /* ── genéricos ─────────────────────────────────────────────────────── */
 
-function Secao({ titulo, contagem, vazio, children }: { titulo: string; contagem: number; vazio?: string; children: React.ReactNode }) {
-  return (
-    <section className="grid gap-3">
-      <h2 className="flex items-center gap-2 text-xs font-medium tracking-[0.12em] text-muted-foreground uppercase">
-        {titulo}
-        <span className="rounded-full bg-muted px-1.5 py-px font-mono text-[10px] tracking-normal">{contagem}</span>
-      </h2>
-      {contagem ? children : vazio && <p className="text-sm text-muted-foreground">{vazio}</p>}
-    </section>
-  )
-}
-
 const TOM_AVISO = {
   erro: "border-erro/30 bg-erro/5 text-erro",
   aviso: "border-aviso/30 bg-aviso/5 text-aviso",
@@ -755,23 +815,14 @@ const TOM_AVISO = {
 }
 
 function Aviso({ tom, children }: { tom: keyof typeof TOM_AVISO; children: React.ReactNode }) {
-  return (
-    <div className={cn("rounded-lg border px-4 py-3 text-sm", TOM_AVISO[tom])}>
-      {children}
-    </div>
-  )
+  return <div className={cn("rounded-lg border px-4 py-3 text-sm", TOM_AVISO[tom])}>{children}</div>
 }
 
 function Esqueleto() {
   return (
-    <div className="grid gap-3">
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {Array.from({ length: 4 }).map((_, i) => (
-          <div key={i} className="h-24 animate-pulse rounded-xl border border-border cartao" />
-        ))}
-      </div>
-      {Array.from({ length: 4 }).map((_, i) => (
-        <div key={i} className="h-20 animate-pulse rounded-xl border border-border cartao" />
+    <div className="grid gap-2.5">
+      {Array.from({ length: 5 }).map((_, i) => (
+        <div key={i} className="cartao h-16 animate-pulse rounded-xl border border-border" />
       ))}
     </div>
   )

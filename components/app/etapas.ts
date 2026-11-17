@@ -1,30 +1,40 @@
 import type { AdmPainel, Painel, TipoExecucao } from "@/lib/servico"
 import type { JobResumo } from "@/lib/jobs"
-import { pendentesReais } from "./rotulos"
+import type { DivergenciaPainel, TipoDivergencia } from "@/lib/conferencia"
+import { TIPO_ROTULO, pendentesReais } from "./rotulos"
 
 /**
- * Regras de UX do painel: em que etapa do fluxo cada administradora está e qual é a próxima ação.
+ * Regras de UX do painel, no jeito "me diga o que fazer":
+ *   - cada administradora tem no máximo UM próximo passo automático (um botão);
+ *   - o que só uma pessoa resolve (PDF repetido, fundo que não bate com a CVM…) vira "para conferir",
+ *     agrupado pelo que fazer, e não segura o passo automático que já dá para rodar.
  * Fluxo: Envio CVM → Protocolos → Quadro interno → Pacote EXT (→ E-mail).
  */
 
 export type EstadoEtapa = "feito" | "acao" | "aviso" | "bloqueado" | "erro" | "vazio" | "rodando" | "carregando"
 
+/** Um botão que roda algo (abre a confirmação no modo indicado). */
+export type Comando = { canal: TipoExecucao; modo: string; rotulo: string }
+
 export type Etapa = {
   id: TipoExecucao | "protocolos"
   titulo: string
   estado: EstadoEtapa
+  /** frase curta, em português de gente ("faltam 305 relatórios") */
   resumo: string
-  /** medidor opcional (ex.: 256 de 305 com protocolo) */
   medidor?: { valor: number; total: number }
+  /** o que resolve esta etapa com um clique */
+  comando?: Comando
 }
 
-export type ProximaAcao =
-  | { tipo: "executar"; canal: TipoExecucao; modo: string; rotulo: string }
-  | { tipo: "pendencias"; rotulo: string }
-  | { tipo: "ver"; href: string; rotulo: string }
-  /** algo que só dá para resolver fora da ferramenta (ex.: criar o grupo do trimestre no board) */
-  | { tipo: "manual"; rotulo: string; ajuda: string }
-  | { tipo: "nada"; rotulo: string }
+export type Passo =
+  | (Comando & { tipo: "executar"; frase: string })
+  | { tipo: "ver"; href: string; rotulo: string; frase: string; progresso: { valor: number; total: number } }
+  /** só dá para resolver fora do app (ex.: criar o grupo do trimestre no board) */
+  | { tipo: "manual"; rotulo: string; frase: string; copiar?: string }
+  /** ainda lendo o Monday ou a CVM: não dá para dizer se está em dia */
+  | { tipo: "carregando"; frase: string }
+  | { tipo: "nada"; frase: string }
 
 export function jobRodando(adm: AdmPainel, painel: Painel): JobResumo | undefined {
   return painel.emAndamento.find((j) => j.administradora === adm.id)
@@ -48,11 +58,13 @@ export function divergentesAEnviar(adm: AdmPainel) {
 
 /** Quantos dá para enviar à CVM agora: os pendentes menos os que a conferência segura. */
 export function enviaveis(adm: AdmPainel) {
+  // um por arquivo: o mesmo CNPJ divergente em dois PDFs segura os dois
   return Math.max(0, pendentesReais(adm) - divergentesAEnviar(adm).length)
 }
 
-export function totalPendencias(adm: AdmPainel) {
-  return (adm.pacote?.pendencias.length ?? 0) + divergentes(adm).length
+/** Já entregues sem protocolo salvo + entregues que ainda estão na pasta: o "Organizar" resolve sozinho. */
+export function aOrganizar(adm: AdmPainel) {
+  return entreguesNaPasta(adm) + (adm.coberturaProtocolos?.faltando.length ?? 0)
 }
 
 function pacoteGerado(adm: AdmPainel) {
@@ -66,43 +78,43 @@ function baseInterno(adm: AdmPainel) {
   return adm.pacote?.relatorios ?? adm.totalAEnviar
 }
 
+const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`
+
 export function etapasDe(adm: AdmPainel, painel: Painel): Etapa[] {
   const rodando = jobRodando(adm, painel)
   const r = (id: TipoExecucao) => rodando?.tipo === id
   const etapas: Etapa[] = []
+  const conferir = contarProblemas(adm)
 
   if (adm.canais.includes("fundosnet")) {
     const pend = enviaveis(adm)
-    const div = divergentesAEnviar(adm).length
     const naPasta = entreguesNaPasta(adm)
     const pub = adm.publicados?.pdfs ?? 0
+    const t = "Envio à CVM"
     etapas.push(
       r("fundosnet")
-        ? { id: "fundosnet", titulo: "Envio CVM", estado: "rodando", resumo: "em andamento" }
+        ? { id: "fundosnet", titulo: t, estado: "rodando", resumo: "em andamento…" }
         : adm.fnet?.erro
-          ? { id: "fundosnet", titulo: "Envio CVM", estado: "erro", resumo: "falha ao conferir" }
+          ? { id: "fundosnet", titulo: t, estado: "erro", resumo: "não deu para conferir o Fundos.NET" }
           : pend > 0
-            ? { id: "fundosnet", titulo: "Envio CVM", estado: "acao", resumo: `${pend} a enviar${div ? ` · ${div} divergente${div > 1 ? "s" : ""}` : ""}` }
-            : div > 0
-              ? { id: "fundosnet", titulo: "Envio CVM", estado: "aviso", resumo: `${div} divergente${div > 1 ? "s" : ""} CVM × Monday` }
+            ? { id: "fundosnet", titulo: t, estado: "acao", resumo: `${plural(pend, "relatório pronto", "relatórios prontos")} para enviar`, comando: { canal: "fundosnet", modo: "enviar", rotulo: "Enviar" } }
             : naPasta > 0
-              ? { id: "fundosnet", titulo: "Envio CVM", estado: "aviso", resumo: `${naPasta} entregue(s) na pasta` }
-              : adm.semCnpj > 0
-                ? { id: "fundosnet", titulo: "Envio CVM", estado: "aviso", resumo: `${adm.semCnpj} sem CNPJ na pasta · ${pub} publicados` }
-                : { id: "fundosnet", titulo: "Envio CVM", estado: pub ? "feito" : "vazio", resumo: pub ? `${pub} publicados` : "nada enviado" }
+              ? { id: "fundosnet", titulo: t, estado: "aviso", resumo: `${plural(naPasta, "já entregue continua", "já entregues continuam")} na pasta`, comando: { canal: "fundosnet", modo: "organizar", rotulo: "Organizar" } }
+              : { id: "fundosnet", titulo: t, estado: pub ? "feito" : "vazio", resumo: pub ? `${plural(pub, "relatório enviado", "relatórios enviados")}` : "nada enviado ainda" }
     )
     const c = adm.coberturaProtocolos
     if (c)
       etapas.push(
         c.faltando.length
-          ? { id: "protocolos", titulo: "Protocolos", estado: "acao", resumo: `${c.faltando.length} faltando`, medidor: { valor: c.comProtocolo, total: c.publicados } }
-          : {
+          ? {
               id: "protocolos",
               titulo: "Protocolos",
-              estado: c.publicados ? "feito" : "vazio",
-              resumo: c.publicados ? `${c.comProtocolo} de ${c.publicados}` : "—",
-              medidor: c.publicados ? { valor: c.comProtocolo, total: c.publicados } : undefined,
+              estado: "acao",
+              resumo: `${plural(c.faltando.length, "protocolo falta", "protocolos faltam")} salvar`,
+              medidor: { valor: c.comProtocolo, total: c.publicados },
+              comando: { canal: "fundosnet", modo: "organizar", rotulo: "Organizar" },
             }
+          : { id: "protocolos", titulo: "Protocolos", estado: c.publicados ? "feito" : "vazio", resumo: c.publicados ? "todos salvos" : "—" }
       )
   }
 
@@ -112,19 +124,27 @@ export function etapasDe(adm: AdmPainel, painel: Painel): Etapa[] {
     const usaProt = adm.canais.includes("fundosnet")
     const faltaRel = Math.max(0, base - i.comRelatorio)
     const faltaProt = usaProt ? Math.max(0, base - i.comProtocolo) : 0
-    const resumo = usaProt ? `${i.comProtocolo} prot. · ${i.comRelatorio} relat. de ${i.itens}` : `${i.comRelatorio} relat. de ${i.itens}`
+    const t = "Quadro interno"
+    const falta = [faltaRel && plural(faltaRel, "relatório", "relatórios"), faltaProt && plural(faltaProt, "protocolo", "protocolos")].filter(Boolean).join(" e ")
     etapas.push(
       r("interno")
-        ? { id: "interno", titulo: "Quadro interno", estado: "rodando", resumo: "anexando…" }
-        : i.erro
-          ? { id: "interno", titulo: "Quadro interno", estado: "erro", resumo: "falha ao ler o Monday" }
+        ? { id: "interno", titulo: t, estado: "rodando", resumo: "anexando…" }
+        : i.erro && !i.atualizadoEm
+          ? { id: "interno", titulo: t, estado: "erro", resumo: "não deu para ler o Monday" }
           : !i.atualizadoEm
-            ? { id: "interno", titulo: "Quadro interno", estado: "carregando", resumo: "lendo o Monday…" }
+            ? { id: "interno", titulo: t, estado: "carregando", resumo: "lendo o Monday…" }
             : !base
-              ? { id: "interno", titulo: "Quadro interno", estado: "vazio", resumo: "sem relatórios" }
-              : faltaRel || faltaProt
-                ? { id: "interno", titulo: "Quadro interno", estado: "acao", resumo, medidor: { valor: Math.min(i.comRelatorio, base), total: base } }
-                : { id: "interno", titulo: "Quadro interno", estado: "feito", resumo, medidor: { valor: base, total: base } }
+              ? { id: "interno", titulo: t, estado: "vazio", resumo: "sem relatórios" }
+              : falta
+                ? {
+                    id: "interno",
+                    titulo: t,
+                    estado: "acao",
+                    resumo: `faltam ${falta}`,
+                    medidor: { valor: Math.min(i.comRelatorio, base), total: base },
+                    comando: { canal: "interno", modo: "enviar", rotulo: "Anexar" },
+                  }
+                : { id: "interno", titulo: t, estado: "feito", resumo: "tudo anexado" }
     )
   }
 
@@ -132,98 +152,241 @@ export function etapasDe(adm: AdmPainel, painel: Painel): Etapa[] {
     const p = adm.pacote
     const m = adm.monday
     const n = p.relatorios + p.nix
+    const t = "Pacote EXT"
     etapas.push(
       r("pacote")
-        ? { id: "pacote", titulo: "Pacote EXT", estado: "rodando", resumo: "gerando zips…" }
+        ? { id: "pacote", titulo: t, estado: "rodando", resumo: "gerando os zips…" }
         : m && !m.grupoExiste && !m.erro
-          ? { id: "pacote", titulo: "Pacote EXT", estado: "bloqueado", resumo: `sem grupo “${m.grupo}”` }
+          ? { id: "pacote", titulo: t, estado: "bloqueado", resumo: `falta o grupo “${m.grupo}” no board` }
           : p.conferindo && !p.liberado
-            ? { id: "pacote", titulo: "Pacote EXT", estado: "carregando", resumo: "conferindo CVM × Monday…" }
+            ? { id: "pacote", titulo: t, estado: "carregando", resumo: "conferindo CVM × Monday…" }
             : pacoteGerado(adm) && p.liberado
-            ? { id: "pacote", titulo: "Pacote EXT", estado: "feito", resumo: "zips anexados" }
-            : !n
-              ? { id: "pacote", titulo: "Pacote EXT", estado: "vazio", resumo: "sem relatórios" }
-              : p.liberado
-                ? { id: "pacote", titulo: "Pacote EXT", estado: "acao", resumo: `pronto · ${n} relat.` }
-                : { id: "pacote", titulo: "Pacote EXT", estado: "bloqueado", resumo: "aguardando pendências" }
+              ? { id: "pacote", titulo: t, estado: "feito", resumo: "zips anexados" }
+              : !n
+                ? { id: "pacote", titulo: t, estado: "vazio", resumo: "sem relatórios" }
+                : p.liberado
+                  ? { id: "pacote", titulo: t, estado: "acao", resumo: `pronto (${plural(n, "relatório", "relatórios")})`, comando: { canal: "pacote", modo: "enviar", rotulo: "Gerar" } }
+                  : { id: "pacote", titulo: t, estado: "bloqueado", resumo: esperaDoPacote(adm, conferir) }
     )
   }
 
   if (adm.canais.includes("email")) {
     const ultimo = adm.ultimas.find((j) => j.tipo === "email" && j.modo === "enviar" && j.status === "concluido")
+    const t = "E-mail"
     etapas.push(
       r("email")
-        ? { id: "email", titulo: "E-mail", estado: "rodando", resumo: "enviando…" }
+        ? { id: "email", titulo: t, estado: "rodando", resumo: "enviando…" }
         : !painel.email.senha
-          ? { id: "email", titulo: "E-mail", estado: "bloqueado", resumo: "aguardando senha" }
+          ? { id: "email", titulo: t, estado: "bloqueado", resumo: "falta a senha do e-mail" }
           : ultimo
-            ? { id: "email", titulo: "E-mail", estado: "feito", resumo: "enviado" }
+            ? { id: "email", titulo: t, estado: "feito", resumo: "enviado" }
             : !adm.totalAEnviar
-              ? { id: "email", titulo: "E-mail", estado: "vazio", resumo: "sem relatórios" }
-              : { id: "email", titulo: "E-mail", estado: "acao", resumo: `${adm.totalAEnviar} PDFs` }
+              ? { id: "email", titulo: t, estado: "vazio", resumo: "sem relatórios" }
+              : { id: "email", titulo: t, estado: "acao", resumo: `${plural(adm.totalAEnviar, "PDF", "PDFs")} para mandar`, comando: { canal: "email", modo: "rascunho", rotulo: "Preparar" } }
     )
   }
   return etapas
 }
 
-export function proximaAcao(adm: AdmPainel, painel: Painel): ProximaAcao {
+/** Por que o pacote ainda não sai, numa frase. */
+function esperaDoPacote(adm: AdmPainel, conferir: number) {
+  const b = adm.pacote?.bloqueios ?? []
+  if (b.some((x) => /a enviar/.test(x))) return "espera o envio à CVM"
+  if (b.some((x) => /sem protocolo/.test(x))) return "espera os protocolos"
+  if (conferir) return `espera ${plural(conferir, "item", "itens")} para conferir`
+  if (b.some((x) => /Sem a conferência/.test(x))) return "sem a conferência CVM × Monday"
+  return b[0]?.toLowerCase() ?? "aguardando"
+}
+
+/**
+ * O próximo passo que o app faz sozinho (um botão). Problemas para conferir não seguram este passo:
+ * aparecem à parte, porque só uma pessoa resolve.
+ */
+export function proximoPasso(adm: AdmPainel, painel: Painel): Passo {
   const rodando = jobRodando(adm, painel)
-  if (rodando) return { tipo: "ver", href: `/execucoes/${rodando.id}`, rotulo: "Acompanhar execução" }
+  if (rodando)
+    return {
+      tipo: "ver",
+      href: `/execucoes/${rodando.id}`,
+      rotulo: "Acompanhar",
+      frase: `${TIPO_ROTULO[rodando.tipo as TipoExecucao] ?? rodando.tipo}: rodando agora`,
+      progresso: { valor: rodando.processados, total: rodando.total },
+    }
 
   if (adm.canais.includes("fundosnet")) {
     const pend = enviaveis(adm)
-    if (pend > 0) return { tipo: "executar", canal: "fundosnet", modo: "enviar", rotulo: `Enviar ${pend} à CVM` }
-    const organizar = entreguesNaPasta(adm) + (adm.coberturaProtocolos?.faltando.length ?? 0)
-    if (organizar > 0) return { tipo: "executar", canal: "fundosnet", modo: "organizar", rotulo: `Organizar ${organizar}` }
+    if (pend > 0) return { tipo: "executar", canal: "fundosnet", modo: "enviar", rotulo: "Enviar à CVM", frase: `${plural(pend, "relatório pronto", "relatórios prontos")} para enviar à CVM` }
+    const org = aOrganizar(adm)
+    if (org > 0)
+      return { tipo: "executar", canal: "fundosnet", modo: "organizar", rotulo: "Organizar", frase: `${plural(org, "entregue precisa", "entregues precisam")} do protocolo salvo` }
   }
 
-  const pend = totalPendencias(adm)
-  const div = divergentes(adm).length
-  if (pend > 0 && pend === div) return { tipo: "pendencias", rotulo: `Resolver ${div} divergência${div > 1 ? "s" : ""}` }
-  if (pend > 0) return { tipo: "pendencias", rotulo: `Resolver ${pend} pendência${pend > 1 ? "s" : ""}` }
-
   const etapas = etapasDe(adm, painel)
-  if (etapas.find((e) => e.id === "interno")?.estado === "acao") return { tipo: "executar", canal: "interno", modo: "enviar", rotulo: "Anexar no quadro interno" }
-  if (etapas.find((e) => e.id === "pacote")?.estado === "acao") return { tipo: "executar", canal: "pacote", modo: "enviar", rotulo: "Gerar pacote" }
-  if (etapas.find((e) => e.id === "email")?.estado === "acao") return { tipo: "executar", canal: "email", modo: "rascunho", rotulo: "Preparar e-mails" }
+  const e = (id: Etapa["id"]) => etapas.find((x) => x.id === id)
+  const interno = e("interno")
+  if (interno?.estado === "acao") return { tipo: "executar", canal: "interno", modo: "enviar", rotulo: "Anexar no Monday", frase: `No quadro interno ${interno.resumo}` }
+  const pacote = e("pacote")
+  if (pacote?.estado === "acao") return { tipo: "executar", canal: "pacote", modo: "enviar", rotulo: "Gerar pacote", frase: `Pacote ${pacote.resumo}` }
+  const email = e("email")
+  if (email?.estado === "acao") return { tipo: "executar", canal: "email", modo: "rascunho", rotulo: "Preparar e-mails", frase: `E-mail: ${email.resumo}` }
 
   // pacote pronto, mas o board EXT ainda não tem o grupo do trimestre: só resolve no Monday
   const m = adm.monday
   if (m && !m.grupoExiste && !m.erro && (adm.pacote?.relatorios ?? 0) + (adm.pacote?.nix ?? 0) > 0)
-    return { tipo: "manual", rotulo: "Criar grupo no board", ajuda: `Crie o grupo “${m.grupo}” no ${m.board ?? "board EXT"} para liberar o pacote` }
+    return { tipo: "manual", rotulo: "Copiar nome do grupo", frase: `Crie o grupo “${m.grupo}” no ${m.board ?? "board EXT"}`, copiar: m.grupo }
 
-  if (semAtividade(adm)) return { tipo: "nada", rotulo: "Sem relatórios" }
-  return { tipo: "nada", rotulo: "Em dia" }
+  const lendo = etapas.find((x) => x.estado === "carregando")
+  if (lendo || adm.conferencia?.estado === "carregando") return { tipo: "carregando", frase: lendo ? `${lendo.titulo}: ${lendo.resumo}` : "Conferindo CVM × Monday…" }
+  if (semAtividade(adm)) return { tipo: "nada", frase: "Sem relatórios neste trimestre" }
+  const travada = etapas.find((x) => x.estado === "bloqueado" || x.estado === "erro" || x.estado === "carregando")
+  if (travada) return { tipo: "nada", frase: `${travada.titulo}: ${travada.resumo}` }
+  return { tipo: "nada", frase: "Tudo entregue" }
+}
+
+/* ── para conferir (só uma pessoa resolve) ───────────────────────── */
+
+export type ItemProblema = {
+  chave: string
+  titulo: string
+  /** uma linha: o porquê ou o que fazer com este item */
+  detalhe?: string
+  cnpj?: string
+  arquivos: string[]
+  /** explicação completa (ao passar o mouse) */
+  completo?: string
+  nota?: string
+}
+
+export type GrupoProblema = {
+  id: string
+  titulo: string
+  /** o que fazer, numa frase */
+  dica: string
+  tom: "erro" | "aviso"
+  itens: ItemProblema[]
+}
+
+const DIVERGENCIA: Record<TipoDivergencia, { titulo: string; dica: (adm: AdmPainel) => string }> = {
+  pasta: { titulo: "Na pasta errada", dica: () => "Pela CVM, são de outro cliente nosso. Mova o PDF para a pasta certa." },
+  outro: {
+    titulo: "Não são deste cliente na CVM",
+    dica: (adm) => `A CVM mostra outro ${adm.conferencia?.regra?.split(" ")[0] ?? "administrador"}. Confira com o cliente; se não forem da ${adm.nome}, tire da pasta.`,
+  },
+  cancelado: { titulo: "Cancelados na CVM", dica: () => "Encerrados antes da data-base: em geral não há informe a entregar. Tire o PDF da pasta." },
+  cnpj: { titulo: "CNPJ que não existe", dica: () => "A CVM não conhece este CNPJ. Corrija o nome do arquivo." },
+  monday: {
+    titulo: "Faltando no Monday",
+    dica: (adm) => `Crie o item no quadro interno (grupo do trimestre) com Cliente ${adm.nome}, ou corrija o Cliente.`,
+  },
+}
+
+const ORDEM_DIV: TipoDivergencia[] = ["pasta", "outro", "cancelado", "cnpj", "monday"]
+
+/** Tudo o que precisa de uma pessoa, agrupado pelo que fazer. Cada item é uma decisão (um fundo ou um arquivo). */
+export function problemasDe(adm: AdmPainel): GrupoProblema[] {
+  const grupos: GrupoProblema[] = []
+
+  // 1) CVM × Monday: um item por fundo (o mesmo CNPJ pode estar no relatório e no NIX)
+  const porCnpj = new Map<string, DivergenciaPainel[]>()
+  for (const d of divergentes(adm)) porCnpj.set(d.cnpj, [...(porCnpj.get(d.cnpj) ?? []), d])
+  const porTipo = new Map<TipoDivergencia, ItemProblema[]>()
+  for (const [cnpj, ds] of porCnpj) {
+    const d = ds[0]
+    const tipo = d.tipo ?? "outro"
+    const publicado = ds.some((x) => x.onde === "publicados")
+    porTipo.set(tipo, [
+      ...(porTipo.get(tipo) ?? []),
+      {
+        chave: cnpj,
+        titulo: d.fundo,
+        detalhe: d.curto ?? d.motivos[0],
+        cnpj,
+        arquivos: ds.map((x) => `${x.onde === "nix" ? "NIX · " : ""}${x.pasta}/${x.arquivo}`),
+        completo: [...d.motivos, ...d.avisos.map((a) => `⚠ ${a}`)].join("\n"),
+        nota: publicado ? "já enviado à CVM" : undefined,
+      },
+    ])
+  }
+  for (const t of ORDEM_DIV) {
+    const itens = porTipo.get(t)
+    if (itens?.length) grupos.push({ id: `div-${t}`, titulo: DIVERGENCIA[t].titulo, dica: DIVERGENCIA[t].dica(adm), tom: "erro", itens })
+  }
+
+  // 2) arquivos na pasta (o pacote não sai com eles)
+  const pend = adm.pacote?.pendencias ?? []
+  const protocoloNaPasta = pend.filter((p) => p.tipo === "DUPLICADO" && /parece um protocolo/.test(p.detalhe))
+  const repetidos = pend.filter((p) => p.tipo === "DUPLICADO" && !/parece um protocolo/.test(p.detalhe))
+  const semCnpj = pend.filter((p) => p.tipo === "SEM_CNPJ")
+
+  if (repetidos.length) {
+    const m = new Map<string, typeof repetidos>()
+    for (const p of repetidos) m.set(p.cnpj ?? p.arquivo, [...(m.get(p.cnpj ?? p.arquivo) ?? []), p])
+    grupos.push({
+      id: "repetidos",
+      titulo: "PDF repetido",
+      dica: "O mesmo fundo tem mais de um PDF. Deixe só o correto.",
+      tom: "aviso",
+      itens: [...m.entries()].map(([cnpj, ps]) => ({
+        chave: cnpj,
+        titulo: ps[0].fundo || ps[0].arquivo,
+        detalhe: `${ps.length} PDFs`,
+        cnpj: ps[0].cnpj ?? undefined,
+        arquivos: ps.map((p) => p.arquivo),
+      })),
+    })
+  }
+  if (protocoloNaPasta.length)
+    grupos.push({
+      id: "protocolo-na-pasta",
+      titulo: "Protocolo na pasta de relatórios",
+      dica: "Parece protocolo salvo no lugar errado. Mova para a pasta de protocolos.",
+      tom: "aviso",
+      itens: protocoloNaPasta.map((p) => ({ chave: p.arquivo, titulo: p.fundo || p.arquivo, cnpj: p.cnpj ?? undefined, arquivos: [p.arquivo] })),
+    })
+  if (semCnpj.length)
+    grupos.push({
+      id: "sem-cnpj",
+      titulo: "Sem CNPJ no nome",
+      dica: "Renomeie com o CNPJ do fundo (14 dígitos) ou tire da pasta, se não for relatório.",
+      tom: "aviso",
+      itens: semCnpj.map((p) => ({ chave: p.arquivo, titulo: p.fundo || p.arquivo, arquivos: [p.arquivo] })),
+    })
+  return grupos
+}
+
+export function contarProblemas(adm: AdmPainel) {
+  return problemasDe(adm).reduce((s, g) => s + g.itens.length, 0)
 }
 
 /** Nada na pasta, nada publicado, nada para empacotar: administradora parada neste trimestre. */
 export function semAtividade(adm: AdmPainel) {
-  return !adm.totalAEnviar && !(adm.publicados?.pdfs ?? 0) && !((adm.pacote?.relatorios ?? 0) + (adm.pacote?.nix ?? 0)) && !totalPendencias(adm)
+  return (
+    !adm.totalAEnviar &&
+    !(adm.publicados?.pdfs ?? 0) &&
+    !((adm.pacote?.relatorios ?? 0) + (adm.pacote?.nix ?? 0)) &&
+    !(adm.pacote?.pendencias.length ?? 0) &&
+    !divergentes(adm).length
+  )
 }
 
 export type Grupo = "atencao" | "emDia" | "parado"
 
 export function grupoDe(adm: AdmPainel, painel: Painel): Grupo {
-  const a = proximaAcao(adm, painel)
-  if (a.tipo === "nada") return semAtividade(adm) ? "parado" : "emDia"
-  return "atencao"
+  if (proximoPasso(adm, painel).tipo !== "nada" || contarProblemas(adm) > 0) return "atencao"
+  return semAtividade(adm) ? "parado" : "emDia"
 }
 
-/* ── números do topo ─────────────────────────────────────────────── */
-
-export function indicadores(painel: Painel) {
-  const adms = painel.administradoras
-  const fnet = adms.filter((a) => a.canais.includes("fundosnet"))
-  const aEnviar = fnet.reduce((s, a) => s + enviaveis(a), 0)
-  const protFaltando = fnet.reduce((s, a) => s + (a.coberturaProtocolos?.faltando.length ?? 0) + entreguesNaPasta(a), 0)
-  const pendencias = adms.reduce((s, a) => s + totalPendencias(a), 0)
-  const comPacote = adms.filter((a) => a.pacote && (a.pacote.relatorios + a.pacote.nix > 0))
-  const prontos = comPacote.filter((a) => etapasDe(a, painel).find((e) => e.id === "pacote")?.estado === "acao").length
-  const gerados = comPacote.filter((a) => etapasDe(a, painel).find((e) => e.id === "pacote")?.estado === "feito").length
-  return {
-    aEnviar: { valor: aEnviar, onde: fnet.filter((a) => enviaveis(a) > 0).map((a) => a.nome) },
-    protFaltando: { valor: protFaltando, onde: fnet.filter((a) => (a.coberturaProtocolos?.faltando.length ?? 0) + entreguesNaPasta(a) > 0).map((a) => a.nome) },
-    pendencias: { valor: pendencias, onde: adms.filter((a) => totalPendencias(a) > 0).map((a) => a.nome) },
-    pacotes: { prontos, gerados, total: comPacote.length },
+/** O resumo do topo: quantos passos dá para rodar, quantas coisas conferir e quantos clientes já terminaram. */
+export function resumoGeral(painel: Painel) {
+  const ativos = painel.administradoras.filter((a) => !semAtividade(a) || jobRodando(a, painel))
+  let passos = 0
+  let conferir = 0
+  let emDia = 0
+  for (const a of ativos) {
+    const p = proximoPasso(a, painel)
+    if (p.tipo === "executar" || p.tipo === "manual") passos++
+    conferir += contarProblemas(a)
+    if (grupoDe(a, painel) === "emDia") emDia++
   }
+  return { passos, conferir, emDia, ativos: ativos.length }
 }

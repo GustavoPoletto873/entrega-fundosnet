@@ -24,7 +24,19 @@ export type Veredicto = {
   cvm?: string
   /** "Cliente" do(s) item(ns) no quadro interno */
   monday: string[]
+  /** o problema principal, para o painel agrupar pelo que fazer (só quando não ok) */
+  tipo?: TipoDivergencia
+  /** uma linha curta para o painel (ex.: "Administrado pela Vortx") */
+  curto?: string
+  /** quando o fundo é de outro cliente nosso: o nome dele (PDF na pasta errada) */
+  dono?: string
 }
+
+/**
+ * cnpj = CNPJ fora do cadastro · cancelado = encerrado antes da data-base · pasta = é de outro cliente nosso ·
+ * outro = de um administrador/gestor que não atendemos · monday = só o quadro interno não bate
+ */
+export type TipoDivergencia = "cnpj" | "cancelado" | "pasta" | "outro" | "monday"
 
 export type Fontes = {
   cadastro: CadastroCvm
@@ -52,10 +64,15 @@ export function conferirCnpj(cfg: Config, adm: AdministradoraCfg, cnpj: string, 
     const fim = fimDaReferencia(cfg.trimestre.dataReferencia)
     const ativos = regs.filter((r) => !CANCELADO(r) || r.desde > fim)
     const papel = (r: RegistroCvm) => (regra.papel === "gestor" ? r.gestor : r.administrador)
-    if (!regs.length) v.motivos.push("CNPJ não está no cadastro da CVM — confira o CNPJ no nome do arquivo")
-    else if (!ativos.length) {
+    if (!regs.length) {
+      v.motivos.push("CNPJ não está no cadastro da CVM — confira o CNPJ no nome do arquivo")
+      v.tipo = "cnpj"
+      v.curto = "CNPJ não existe na CVM"
+    } else if (!ativos.length) {
       const ultimo = [...regs].sort((a, b) => b.desde.localeCompare(a.desde))[0]
       v.motivos.push(`Fundo cancelado na CVM${ultimo.desde ? ` em ${dataBr(ultimo.desde)}` : ""}, antes da data-base ("${ultimo.nome}")`)
+      v.tipo = "cancelado"
+      v.curto = `Cancelado na CVM${ultimo.desde ? ` em ${dataBr(ultimo.desde)}` : ""}`
     } else {
       const certo = ativos.find((r) => regra.cnpjs.includes(papel(r)?.cnpj ?? ""))
       const r = certo ?? ativos[0]
@@ -67,6 +84,9 @@ export function conferirCnpj(cfg: Config, adm: AdministradoraCfg, cnpj: string, 
         v.motivos.push(
           `Na CVM o ${regra.papel} é ${v.cvm}${quem ? ` (${formatarCnpj(quem.cnpj)})` : ""}${dono ? ` — fundo da ${dono.nome}` : ""}, não ${adm.nome}`
         )
+        v.tipo = dono ? "pasta" : "outro"
+        v.dono = dono?.nome
+        v.curto = dono ? `É da ${dono.nome}` : `${regra.papel === "gestor" ? "Gestão" : "Administrado"}: ${v.cvm}`
       }
       if (CANCELADO(r)) v.avisos.push(`Cancelado na CVM em ${dataBr(r.desde)}, depois da data-base`)
       else if (r.situacao && !/funcionamento normal/i.test(r.situacao)) v.avisos.push(`Na CVM: ${r.situacao.toLowerCase()}`)
@@ -77,9 +97,14 @@ export function conferirCnpj(cfg: Config, adm: AdministradoraCfg, cnpj: string, 
     const meu = adm.clienteInterno.toUpperCase()
     v.monday = f.clientes.get(cnpj) ?? []
     const outros = [...new Set(v.monday.filter((c) => c !== meu))]
-    if (!v.monday.length) v.motivos.push(`Sem item com este CNPJ no quadro interno (grupo "${cfg.monday.interno?.grupo}")`)
-    else if (!v.monday.includes(meu)) v.motivos.push(`No Monday o fundo é do cliente ${outros.join(", ")}, não ${adm.clienteInterno}`)
-    else if (outros.length) v.avisos.push(`No Monday também há item deste CNPJ como ${outros.join(", ")}`)
+    if (!v.monday.length) {
+      v.motivos.push(`Sem item com este CNPJ no quadro interno (grupo "${cfg.monday.interno?.grupo}")`)
+      v.curto ??= "Falta no quadro interno do Monday"
+    } else if (!v.monday.includes(meu)) {
+      v.motivos.push(`No Monday o fundo é do cliente ${outros.join(", ")}, não ${adm.clienteInterno}`)
+      v.curto ??= `No Monday é de ${outros.join(", ")}`
+    } else if (outros.length) v.avisos.push(`No Monday também há item deste CNPJ como ${outros.join(", ")}`)
+    if (v.motivos.length) v.tipo ??= "monday"
   }
 
   v.ok = !v.motivos.length
@@ -171,6 +196,9 @@ export type DivergenciaPainel = {
   cnpj: string
   motivos: string[]
   avisos: string[]
+  tipo?: TipoDivergencia
+  curto?: string
+  dono?: string
 }
 
 export type ConferenciaPainel = {
@@ -227,7 +255,7 @@ export function conferirAdministradora(cfg: Config, adm: AdministradoraCfg, f: F
     if (!a.cnpj) continue
     const v = vistos.get(a.cnpj) ?? veredicto(a.cnpj)
     vistos.set(a.cnpj, v)
-    const d = { arquivo: a.nome, pasta: a.grupo, onde, fundo: a.fundo, cnpj: a.cnpj, motivos: v.motivos, avisos: v.avisos }
+    const d = { arquivo: a.nome, pasta: a.grupo, onde, fundo: a.fundo, cnpj: a.cnpj, motivos: v.motivos, avisos: v.avisos, tipo: v.tipo, curto: v.curto, dono: v.dono }
     if (!v.ok) divergentes.push(d)
     else if (v.avisos.length) avisos.push(d)
   }

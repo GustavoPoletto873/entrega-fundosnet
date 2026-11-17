@@ -3,7 +3,7 @@
 import * as React from "react"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
-import { ShieldAlertIcon, TriangleAlertIcon } from "lucide-react"
+import { ChevronDownIcon, ShieldAlertIcon, TriangleAlertIcon } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils"
 import type { AdmPainel, Painel, TipoExecucao } from "@/lib/servico"
 import type { DivergenciaPainel } from "@/lib/conferencia"
 import { TIPO_ROTULO, pdfsPara } from "./rotulos"
+import { enviaveis } from "./etapas"
 import { TIPOS_NUVEM, iniciarExecucaoNuvem } from "./nuvem/runner"
 
 type Opcao = { valor: string; rotulo: string; real?: boolean }
@@ -25,26 +26,58 @@ const MODOS: Record<TipoExecucao, Opcao[]> = {
   ],
   interno: [
     { valor: "simular", rotulo: "Simular" },
-    { valor: "enviar", rotulo: "Anexar no quadro interno", real: true },
+    { valor: "enviar", rotulo: "Anexar", real: true },
   ],
   pacote: [
     { valor: "simular", rotulo: "Simular" },
-    { valor: "enviar", rotulo: "Gerar zips e anexar", real: true },
+    { valor: "enviar", rotulo: "Gerar e anexar", real: true },
   ],
   monday: [
     { valor: "simular", rotulo: "Simular" },
-    { valor: "enviar", rotulo: "Anexar no Monday", real: true },
+    { valor: "enviar", rotulo: "Anexar", real: true },
   ],
   email: [
     { valor: "simular", rotulo: "Simular" },
-    { valor: "rascunho", rotulo: "Gerar rascunhos" },
-    { valor: "enviar", rotulo: "Enviar e-mails", real: true },
+    { valor: "rascunho", rotulo: "Rascunhos" },
+    { valor: "enviar", rotulo: "Enviar", real: true },
   ],
 }
 
+/** Título da janela e texto do botão principal, por tipo e modo. */
+const ACAO: Record<TipoExecucao, Record<string, { titulo: string; botao: string }>> = {
+  fundosnet: {
+    simular: { titulo: "Simular o envio à CVM", botao: "Simular" },
+    organizar: { titulo: "Organizar o que já foi entregue", botao: "Organizar" },
+    enviar: { titulo: "Enviar à CVM", botao: "Enviar à CVM" },
+  },
+  interno: {
+    simular: { titulo: "Simular o quadro interno", botao: "Simular" },
+    enviar: { titulo: "Anexar no quadro interno", botao: "Anexar no Monday" },
+  },
+  pacote: {
+    simular: { titulo: "Simular o pacote", botao: "Simular" },
+    enviar: { titulo: "Gerar o pacote do cliente", botao: "Gerar e anexar" },
+  },
+  monday: {
+    simular: { titulo: "Simular o board EXT", botao: "Simular" },
+    enviar: { titulo: "Anexar no board EXT", botao: "Anexar" },
+  },
+  email: {
+    simular: { titulo: "Simular os e-mails", botao: "Simular" },
+    rascunho: { titulo: "Preparar os e-mails", botao: "Gerar rascunhos" },
+    enviar: { titulo: "Enviar os e-mails", botao: "Enviar e-mails" },
+  },
+}
+
+/**
+ * Sai para fora e não tem volta (entrega na CVM, e-mail enviado, anexo no board que o cliente vê por fundo):
+ * pede para digitar ENVIAR. Anexar no quadro interno e gerar o pacote são substituíveis: um clique basta.
+ */
+const pedeDigitar = (tipo: TipoExecucao, modo: string) => modo === "enviar" && (tipo === "fundosnet" || tipo === "email" || tipo === "monday")
+
 function Segmentado({ opcoes, valor, onChange }: { opcoes: Opcao[]; valor: string; onChange: (v: string) => void }) {
   return (
-    <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5">
+    <div className="inline-flex flex-wrap rounded-lg border border-border bg-muted/40 p-0.5">
       {opcoes.map((o) => (
         <button
           key={o.valor}
@@ -113,17 +146,24 @@ function Formulario({ alvo, painel, onClose }: { alvo: AlvoExecucao; painel: Pai
   const [enviando, setEnviando] = React.useState(false)
   // fundos com divergência CVM × Monday que a pessoa decidiu publicar mesmo assim (desmarcados por padrão)
   const [liberar, setLiberar] = React.useState<Set<string>>(() => new Set())
+  // aberto de cara quando a pessoa pediu "com opções" (simulação a partir do painel lateral)
+  const [opcoes, setOpcoes] = React.useState(alvo.modoInicial === "simular")
 
   const nuvem = !!painel?.nuvem
   const indisponivel = nuvem && !(TIPOS_NUVEM as readonly string[]).includes(tipo)
   const real = MODOS[tipo].find((m) => m.valor === modo)?.real ?? false
+  const digitar = pedeDigitar(tipo, modo)
   const divergencias = divergenciasDa(adm, tipo, modo, filtro)
   const liberados = divergencias.filter((d) => liberar.has(d.cnpj)).map((d) => d.cnpj)
   // o pacote é um só: com divergência não liberada ele não sai (os outros canais só deixam o fundo de fora)
   const pacoteTravado = tipo === "pacote" && real && liberados.length < divergencias.length
-  const podeIr = !enviando && !indisponivel && !pacoteTravado && (!real || confirmacao === "ENVIAR")
+  const podeIr = !enviando && !indisponivel && !pacoteTravado && (!digitar || confirmacao === "ENVIAR")
+  const acao = ACAO[tipo][modo] ?? { titulo: TIPO_ROTULO[tipo], botao: "Executar" }
 
-  async function executar() {
+  async function executar(m: string) {
+    const ehReal = MODOS[tipo].find((o) => o.valor === m)?.real ?? false
+    // o servidor exige a palavra; sem digitar, a confirmação é o clique no botão
+    const conf = ehReal ? (pedeDigitar(tipo, m) ? confirmacao : "ENVIAR") : undefined
     setEnviando(true)
     try {
       if (nuvem) {
@@ -131,15 +171,15 @@ function Formulario({ alvo, painel, onClose }: { alvo: AlvoExecucao; painel: Pai
         const id = iniciarExecucaoNuvem({
           tipo: tipo as (typeof TIPOS_NUVEM)[number],
           adm: adm.id,
-          modo,
+          modo: m,
           limite: limite ? Number(limite) : undefined,
           filtro: filtro || undefined,
-          organizar: tipo === "fundosnet" && real ? organizar : undefined,
-          encadearMonday: tipo === "fundosnet" && modo !== "simular" ? encadear : undefined,
-          confirmacao: real ? confirmacao : undefined,
+          organizar: tipo === "fundosnet" && ehReal ? organizar : undefined,
+          encadearMonday: tipo === "fundosnet" && m !== "simular" ? encadear : undefined,
+          confirmacao: conf,
           liberar: liberados.length ? liberados : undefined,
         })
-        toast.success("Execução iniciada — mantenha esta aba aberta até terminar")
+        toast.success("Começou — deixe esta aba aberta até terminar")
         onClose()
         router.push(`/execucoes/${id}`)
         return
@@ -150,20 +190,20 @@ function Formulario({ alvo, painel, onClose }: { alvo: AlvoExecucao; painel: Pai
         body: JSON.stringify({
           tipo,
           adm: adm.id,
-          modo,
+          modo: m,
           formato: tipo === "monday" ? formato : undefined,
           limite: limite ? Number(limite) : undefined,
           filtro: filtro || undefined,
           visivel: tipo === "fundosnet" ? visivel : undefined,
-          organizar: tipo === "fundosnet" && real ? organizar : undefined,
-          encadearMonday: tipo === "fundosnet" && modo !== "simular" ? encadear : undefined,
-          confirmacao: real ? confirmacao : undefined,
+          organizar: tipo === "fundosnet" && ehReal ? organizar : undefined,
+          encadearMonday: tipo === "fundosnet" && m !== "simular" ? encadear : undefined,
+          confirmacao: conf,
           liberar: liberados.length ? liberados : undefined,
         }),
       })
       const j = await r.json()
       if (!r.ok) throw new Error(j.erro || `HTTP ${r.status}`)
-      toast.success("Execução iniciada")
+      toast.success("Começou")
       onClose()
       router.push(`/execucoes/${j.id}`)
     } catch (e) {
@@ -172,172 +212,209 @@ function Formulario({ alvo, painel, onClose }: { alvo: AlvoExecucao; painel: Pai
     }
   }
 
-  const consequencia: Record<TipoExecucao, string> = {
-    fundosnet: `Os documentos de ${adm.nome} serão ENTREGUES à CVM/B3 (ref ${painel?.trimestre.dataReferencia}). A entrega é pública e só pode ser corrigida por reapresentação.${
-      encadear && adm.canais.includes("interno") ? " Em seguida, os protocolos serão anexados no quadro interno." : ""
-    }`,
-    interno: `Os protocolos de ${adm.nome} serão anexados, por fundo, na coluna "Protocolos" do quadro interno (Lastro 2026), com o nome padronizado. Itens que já têm protocolo são pulados.`,
-    pacote: `Serão gerados os zips padronizados de ${adm.nome} (pasta do pacote no Drive) e anexados em linhas "📦" do board "${adm.monday?.board ?? adm.monday?.boardId}" (grupo "${adm.monday?.grupo}"), que é compartilhado com a ${adm.nome}. Uma nova geração substitui o zip anterior.`,
-    monday: `Os PDFs serão anexados no board "${adm.monday?.board ?? adm.monday?.boardId}" (grupo "${adm.monday?.grupo}"), que é compartilhado com a ${adm.nome}. Itens que já têm um relatório não recebem outro.`,
-    email: `E-mails serão enviados de ${painel?.email.remetente} para ${adm.email?.para.join(", ") || "(ninguém configurado)"}.`,
+  const board = `“${adm.monday?.board ?? adm.monday?.boardId}”`
+  const n = tipo === "fundosnet" && modo === "enviar" ? enviaveis(adm) : pdfsPara(adm, tipo)
+  const oQue: Record<TipoExecucao, string> = {
+    fundosnet:
+      modo === "organizar"
+        ? "Não envia nada. Salva o protocolo do que o Fundos.NET já mostra como entregue (inclusive por outra pessoa) e move o PDF para Publicados."
+        : `Entrega ${n} ${n === 1 ? "relatório" : "relatórios"} da ${adm.nome} à CVM (ref ${painel?.trimestre.dataReferencia}). É público e só se corrige reapresentando.`,
+    interno: `Anexa protocolos e relatórios da ${adm.nome} no quadro interno (Lastro 2026), fundo a fundo. O que já está lá é pulado.`,
+    pacote: `Gera os 2 zips da ${adm.nome} e anexa no board ${board}, que o cliente vê. Substitui os zips anteriores.`,
+    monday: `Anexa cada PDF no item do fundo no board ${board}, que o cliente vê. Item que já tem relatório não recebe outro.`,
+    email:
+      modo === "rascunho"
+        ? `Monta os e-mails para ${adm.email?.para.join(", ") || "(ninguém configurado)"}, sem enviar.`
+        : `Manda de ${painel?.email.remetente} para ${adm.email?.para.join(", ") || "(ninguém configurado)"}.`,
   }
 
   return (
     <DialogContent className="sm:max-w-lg">
       <DialogHeader>
         <DialogTitle>
-          {TIPO_ROTULO[tipo]} <span className="font-serif text-lg font-normal italic text-muted-foreground">— {adm.nome}</span>
+          {acao.titulo} <span className="font-serif text-lg font-normal italic text-muted-foreground">— {adm.nome}</span>
         </DialogTitle>
-        <DialogDescription>
-          {pdfsPara(adm, tipo)} PDF(s) {tipo === "monday" && adm.canais.includes("fundosnet") ? "em Publicados" : "nas pastas de origem"}
-          {tipo === "fundosnet" && adm.coberturaProtocolos?.faltando.length ? ` · ${adm.coberturaProtocolos.faltando.length} publicado(s) sem protocolo` : ""}. Simular
-          confere tudo sem entregar nada.
-        </DialogDescription>
+        <DialogDescription className="leading-relaxed">{modo === "simular" ? "Confere tudo e mostra o que aconteceria, sem entregar nada." : oQue[tipo]}</DialogDescription>
       </DialogHeader>
 
-      <div className="grid gap-5">
-        <div className="grid gap-2">
-          <Label>Modo</Label>
-          <Segmentado opcoes={MODOS[tipo]} valor={modo} onChange={(v) => (setModo(v), setConfirmacao(""))} />
-        </div>
-
-        {tipo === "monday" && (
-          <div className="grid gap-2">
-            <Label>Formato</Label>
-            <Segmentado
-              opcoes={[
-                { valor: "fundo", rotulo: "Cada PDF no item do fundo" },
-                { valor: "zip", rotulo: "Zip por pasta (Parte N)" },
-              ]}
-              valor={formato}
-              onChange={setFormato}
-            />
-          </div>
-        )}
-
-        <div className="grid grid-cols-[110px_1fr] gap-3">
-          <div className="grid gap-2">
-            <Label htmlFor="limite">Limite</Label>
-            <Input id="limite" inputMode="numeric" placeholder="todos" value={limite} onChange={(e) => setLimite(e.target.value.replace(/\D/g, ""))} />
-          </div>
-          <div className="grid gap-2">
-            <Label htmlFor="filtro">Filtro (nome ou CNPJ)</Label>
-            <Input id="filtro" placeholder="opcional" value={filtro} onChange={(e) => setFiltro(e.target.value)} />
-          </div>
-        </div>
-
+      <div className="grid gap-4">
         {indisponivel && (
-          <p className="rounded-lg border border-aviso/30 bg-aviso/5 p-3 text-[13px] leading-relaxed text-aviso">
-            {TIPO_ROTULO[tipo]} ainda só roda no app do computador.
-          </p>
+          <p className="rounded-lg border border-aviso/30 bg-aviso/5 p-3 text-[13px] leading-relaxed text-aviso">{TIPO_ROTULO[tipo]} ainda só roda no app do computador.</p>
         )}
 
-        {nuvem && !indisponivel && (
-          <p className="rounded-lg border border-border bg-muted/40 p-3 text-[13px] leading-relaxed text-muted-foreground">
-            A execução roda nesta aba: ela lê os PDFs do Drive deste computador e grava protocolos e pacotes nele. Mantenha a aba aberta até terminar.
-          </p>
-        )}
-
-        {tipo === "fundosnet" && (
-          <div className="grid gap-3">
-            {!nuvem && (
-              <label className="flex items-center gap-2.5 text-sm">
-                <Checkbox checked={visivel} onCheckedChange={(v) => setVisivel(!!v)} />
-                Mostrar o navegador durante a execução
-              </label>
-            )}
-            {real && (
-              <label className="flex items-center gap-2.5 text-sm">
-                <Checkbox checked={organizar} onCheckedChange={(v) => setOrganizar(!!v)} />
-                Para os já entregues: baixar protocolo e mover o PDF para Publicados
-              </label>
-            )}
-            {modo !== "simular" && adm.canais.includes("interno") && (
-              <label className="flex items-start gap-2.5 text-sm">
-                <Checkbox checked={encadear} onCheckedChange={(v) => setEncadear(!!v)} className="mt-0.5" />
-                <span>
-                  Depois, anexar os protocolos no quadro interno (Lastro 2026)
-                  <span className="block text-xs text-muted-foreground">Itens que já têm protocolo são pulados.</span>
-                </span>
-              </label>
-            )}
-          </div>
-        )}
-
-        {tipo === "fundosnet" && modo === "organizar" && (
-          <p className="rounded-lg border border-border bg-muted/40 p-3 text-[13px] leading-relaxed text-muted-foreground">
-            Não envia nada à CVM. Faz o “Imprimir → salvar PDF → Protocolos” que hoje é manual: para cada PDF que o Fundos.NET já mostra como
-            entregue (inclusive por outra pessoa), salva o protocolo oficial — se ainda não houver um — e move o PDF para Publicados. Também gera os
-            protocolos que faltam para o que já está em Publicados. Os ainda não entregues ficam onde estão.
-          </p>
+        {tipo === "fundosnet" && modo === "enviar" && adm.canais.includes("interno") && (
+          <label className="flex items-center gap-2.5 text-sm">
+            <Checkbox checked={encadear} onCheckedChange={(v) => setEncadear(!!v)} />
+            Depois, anexar os protocolos no quadro interno
+          </label>
         )}
 
         {divergencias.length > 0 && (
-          <div className="grid gap-2.5 rounded-lg border border-erro/30 bg-erro/5 p-3">
-            <p className="flex gap-2 text-[13px] leading-relaxed text-erro">
-              <ShieldAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
-              {divergencias.length} fundo{divergencias.length > 1 ? "s" : ""} com divergência CVM × Monday{" "}
-              {tipo === "pacote" ? "— o pacote só sai quando estiverem resolvidos ou liberados" : divergencias.length > 1 ? "ficam de fora" : "fica de fora"}
-            </p>
-            <ul className="grid max-h-52 gap-2 overflow-y-auto pr-1">
-              {divergencias.map((d) => (
-                <li key={d.cnpj}>
-                  <label className="flex items-start gap-2.5 text-[13px]">
-                    <Checkbox
-                      className="mt-0.5"
-                      checked={liberar.has(d.cnpj)}
-                      onCheckedChange={(v) =>
-                        setLiberar((s) => {
-                          const n = new Set(s)
-                          if (v) n.add(d.cnpj)
-                          else n.delete(d.cnpj)
-                          return n
-                        })
-                      }
-                    />
-                    <span className="min-w-0">
-                      <span className="font-medium">{d.fundo}</span> <span className="font-mono text-[11px] text-muted-foreground">{cnpjFormatado(d.cnpj)}</span>
-                      {d.motivos.map((m) => (
-                        <span key={m} className="block text-xs text-muted-foreground">
-                          {m}
-                        </span>
-                      ))}
-                    </span>
-                  </label>
-                </li>
-              ))}
-            </ul>
-            <p className="text-xs text-muted-foreground">
-              Marque só o fundo que você conferiu e quer publicar mesmo assim{liberados.length ? ` — ${liberados.length} liberado${liberados.length > 1 ? "s" : ""}` : ""}.
-            </p>
+          <Liberar divergencias={divergencias} liberar={liberar} setLiberar={setLiberar} pacote={tipo === "pacote"} aberto={tipo === "pacote" && real} />
+        )}
+
+        {digitar && (
+          <div className="grid gap-2 rounded-lg border border-erro/30 bg-erro/5 p-3">
+            <Label htmlFor="confirmacao" className="flex gap-2 text-[13px] font-normal leading-relaxed text-erro">
+              <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+              <span>
+                Não tem volta. Digite <span className="font-mono font-medium">ENVIAR</span> para confirmar.
+              </span>
+            </Label>
+            <Input id="confirmacao" autoComplete="off" value={confirmacao} onChange={(e) => setConfirmacao(e.target.value)} className="font-mono" />
           </div>
         )}
 
-        {real && (
-          <div className="grid gap-3 rounded-lg border border-erro/30 bg-erro/5 p-3">
-            <p className="flex gap-2 text-[13px] leading-relaxed text-erro">
-              <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" />
-              {consequencia[tipo]}
-            </p>
-            <div className="grid gap-1.5">
-              <Label htmlFor="confirmacao" className="text-xs text-muted-foreground">
-                Digite <span className="font-mono text-foreground">ENVIAR</span> para confirmar
-              </Label>
-              <Input id="confirmacao" autoComplete="off" value={confirmacao} onChange={(e) => setConfirmacao(e.target.value)} className="font-mono" />
+        <div className="grid gap-3">
+          <button
+            type="button"
+            onClick={() => setOpcoes((v) => !v)}
+            aria-expanded={opcoes}
+            className="flex w-fit items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+          >
+            <ChevronDownIcon className={cn("size-3.5 transition-transform", !opcoes && "-rotate-90")} aria-hidden />
+            Mais opções
+          </button>
+          {opcoes && (
+            <div className="grid gap-4 rounded-lg border border-border p-3">
+              <div className="grid gap-2">
+                <Label>Modo</Label>
+                <Segmentado opcoes={MODOS[tipo]} valor={modo} onChange={(v) => (setModo(v), setConfirmacao(""))} />
+              </div>
+              {tipo === "monday" && (
+                <div className="grid gap-2">
+                  <Label>Formato</Label>
+                  <Segmentado
+                    opcoes={[
+                      { valor: "fundo", rotulo: "Cada PDF no item do fundo" },
+                      { valor: "zip", rotulo: "Zip por pasta (Parte N)" },
+                    ]}
+                    valor={formato}
+                    onChange={setFormato}
+                  />
+                </div>
+              )}
+              {tipo !== "pacote" && (
+                <div className="grid grid-cols-[110px_1fr] gap-3">
+                  <div className="grid gap-2">
+                    <Label htmlFor="limite">Limite</Label>
+                    <Input id="limite" inputMode="numeric" placeholder="todos" value={limite} onChange={(e) => setLimite(e.target.value.replace(/\D/g, ""))} />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="filtro">Só este fundo (nome ou CNPJ)</Label>
+                    <Input id="filtro" placeholder="todos" value={filtro} onChange={(e) => setFiltro(e.target.value)} />
+                  </div>
+                </div>
+              )}
+              {tipo === "fundosnet" && (
+                <div className="grid gap-2.5">
+                  {!nuvem && (
+                    <label className="flex items-center gap-2.5 text-sm">
+                      <Checkbox checked={visivel} onCheckedChange={(v) => setVisivel(!!v)} />
+                      Mostrar o navegador durante a execução
+                    </label>
+                  )}
+                  {real && (
+                    <label className="flex items-center gap-2.5 text-sm">
+                      <Checkbox checked={organizar} onCheckedChange={(v) => setOrganizar(!!v)} />
+                      Para os já entregues: salvar protocolo e mover para Publicados
+                    </label>
+                  )}
+                  {modo === "organizar" && adm.canais.includes("interno") && (
+                    <label className="flex items-center gap-2.5 text-sm">
+                      <Checkbox checked={encadear} onCheckedChange={(v) => setEncadear(!!v)} />
+                      Depois, anexar os protocolos no quadro interno
+                    </label>
+                  )}
+                </div>
+              )}
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
-      <DialogFooter>
+      <DialogFooter className="sm:items-center">
+        {nuvem && !indisponivel && <span className="text-[11px] text-muted-foreground sm:mr-auto">Roda nesta aba — deixe-a aberta até terminar.</span>}
+        {pacoteTravado && <span className="text-xs text-erro sm:mr-auto">Libere ou resolva os fundos acima para gerar o pacote</span>}
         <Button variant="ghost" onClick={onClose}>
           Cancelar
         </Button>
-        {pacoteTravado && <span className="mr-auto self-center text-xs text-erro">Resolva ou libere as divergências para gerar o pacote</span>}
-        <Button onClick={executar} disabled={!podeIr} className={cn(real && "bg-erro text-black hover:bg-erro/85")}>
-          {enviando ? "Iniciando…" : real ? "Confirmar envio" : modo === "rascunho" ? "Gerar rascunhos" : modo === "organizar" ? "Organizar" : "Simular"}
+        {modo !== "simular" && (
+          <Button variant="outline" onClick={() => executar("simular")} disabled={enviando || indisponivel} title="Mostra o que aconteceria, sem entregar nada">
+            Só simular
+          </Button>
+        )}
+        <Button onClick={() => executar(modo)} disabled={!podeIr} className={cn(digitar && "bg-erro text-black hover:bg-erro/85")}>
+          {enviando ? "Começando…" : acao.botao}
         </Button>
       </DialogFooter>
     </DialogContent>
+  )
+}
+
+/** Fundos que não batem com a CVM/Monday: ficam de fora, a menos que a pessoa libere um a um. */
+function Liberar({
+  divergencias,
+  liberar,
+  setLiberar,
+  pacote,
+  aberto: abertoInicial,
+}: {
+  divergencias: DivergenciaPainel[]
+  liberar: Set<string>
+  setLiberar: React.Dispatch<React.SetStateAction<Set<string>>>
+  pacote: boolean
+  aberto: boolean
+}) {
+  // pacote real: a lista aparece sempre (o botão só libera com todos resolvidos ou liberados)
+  const [abriu, setAberto] = React.useState(false)
+  const aberto = abertoInicial || abriu
+  const n = divergencias.length
+  const liberados = divergencias.filter((d) => liberar.has(d.cnpj)).length
+  return (
+    <div className="grid gap-2.5 rounded-lg border border-erro/30 bg-erro/5 p-3">
+      <p className="flex gap-2 text-[13px] leading-relaxed text-erro">
+        <ShieldAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+        <span>
+          {pacote
+            ? `${n} ${n === 1 ? "fundo não bate" : "fundos não batem"} com a CVM ou o Monday — o pacote só sai com eles resolvidos ou liberados.`
+            : `${n} ${n === 1 ? "fundo fica" : "fundos ficam"} de fora: não ${n === 1 ? "bate" : "batem"} com a CVM ou o Monday.`}
+          {liberados > 0 && <span className="text-foreground"> {liberados} liberado{liberados > 1 ? "s" : ""}.</span>}
+        </span>
+      </p>
+      {!aberto ? (
+        <button type="button" onClick={() => setAberto(true)} className="w-fit pl-6 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
+          Liberar algum mesmo assim…
+        </button>
+      ) : (
+        <>
+          <ul className="grid max-h-56 gap-2 overflow-y-auto pr-1 pl-0.5">
+            {divergencias.map((d) => (
+              <li key={d.cnpj}>
+                <label className="flex items-start gap-2.5 text-[13px]" title={d.motivos.join("\n")}>
+                  <Checkbox
+                    className="mt-0.5"
+                    checked={liberar.has(d.cnpj)}
+                    onCheckedChange={(v) =>
+                      setLiberar((s) => {
+                        const novo = new Set(s)
+                        if (v) novo.add(d.cnpj)
+                        else novo.delete(d.cnpj)
+                        return novo
+                      })
+                    }
+                  />
+                  <span className="min-w-0">
+                    <span className="font-medium">{d.fundo}</span> <span className="font-mono text-[11px] text-muted-foreground">{cnpjFormatado(d.cnpj)}</span>
+                    <span className="block text-xs text-muted-foreground">{d.curto ?? d.motivos[0]}</span>
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+          <p className="text-xs text-muted-foreground">Marque só o que você conferiu e quer publicar assim mesmo — vale só para esta vez.</p>
+        </>
+      )}
+    </div>
   )
 }

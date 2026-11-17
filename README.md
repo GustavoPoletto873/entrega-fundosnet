@@ -53,18 +53,25 @@ npm run dev          # ou: npm run build ; npm start
 Abra **http://127.0.0.1:4310**. O servidor escuta só na própria máquina (ele guarda credenciais e faz entregas
 reais), e a API só aceita pedidos da própria página.
 
-- **Painel** — no topo, os números do trimestre (a enviar à CVM, protocolos a organizar, pendências de arquivo,
-  pacotes prontos). Cada administradora é uma linha com as etapas do fluxo (Envio CVM → Protocolos → Quadro interno
-  → Pacote EXT → E-mail), cada uma com ícone e estado, e **um botão com a próxima ação** ("Enviar 2 à CVM",
-  "Organizar 3", "Resolver 10 pendências", "Gerar pacote"…). Ações secundárias no menu "⋯"; pastas, pendências por
-  arquivo e histórico em "Detalhes". Quem precisa de ação aparece primeiro; administradoras sem relatórios ficam
-  recolhidas no fim.
+- **Painel** — feito para dizer o que fazer, sem números soltos. No topo: quantos clientes precisam de você, quantos
+  já terminaram e quantos passos dá para rodar agora (as conexões ficam num botão só, que só chama atenção quando
+  algo falha). Cada cliente que precisa de algo é **uma linha com uma frase e um botão** — o próximo passo que o app
+  faz sozinho ("Enviar à CVM", "Organizar", "Anexar no Monday", "Gerar pacote"…) — e, ao lado, quantos itens
+  precisam de uma pessoa ("10 para conferir"). Os tracinhos coloridos mostram as etapas (Envio CVM → Protocolos →
+  Quadro interno → Pacote EXT → E-mail). Quem está em dia ou sem relatórios vira só um nome no rodapé.
+- **Painel lateral** (clique no cliente) — o passo a passo na vertical, com o botão de cada etapa, e o que conferir
+  **agrupado pelo que fazer**: "Na pasta errada" (é de outro cliente nosso), "Não são deste cliente na CVM",
+  "Cancelados na CVM", "Faltando no Monday", "PDF repetido", "Sem CNPJ no nome" — cada um com uma frase de instrução,
+  o fundo, o CNPJ (clique copia) e o arquivo. Pastas, Monday, histórico e simulações ficam em "Mais informações".
+- **Confirmação** — um botão principal e "Só simular" ao lado; limite, filtro e modo ficam em "Mais opções". Anexar
+  no quadro interno e gerar o pacote (substituíveis) confirmam com um clique; entregar na CVM e enviar e-mail (sem
+  volta) pedem para digitar `ENVIAR`.
 - **Ao vivo** — atualiza a cada 10 s. Para quem entrega na CVM, o "a enviar" é conferido no próprio
   Fundos.NET (consulta HTTP leve, a cada ~30 s para o que segue pendente): o que um colega já entregou sai da contagem
   e aparece como "já entregue — PDF ainda na pasta", com o botão *Organizar* (salva protocolo e move para Publicados,
   sem enviar nada). Os boards do Monday são relidos a cada ~45 s.
-  *Simular* roda direto; *Executar* abre as opções (modo, limite, filtro) e, para envio real, pede `ENVIAR`.
-- **Execuções** — histórico; cada execução mostra progresso ao vivo, filtros por status (problemas primeiro), busca,
+- **Execuções** — histórico; cada execução mostra progresso ao vivo e, no fim, uma frase com o resultado ("Pronto: 178
+  feitos. 1 precisa de alguém") e o botão de voltar ao painel; abaixo, filtros por status (problemas primeiro), busca,
   log e o `resultado.csv`.
 
 ## App publicado (Vercel)
@@ -115,7 +122,7 @@ Antes de entregar qualquer fundo — Fundos.NET, pacote do board EXT ou e‑mail
    — o CNPJ configurado em `administradoras[].cvm`;
 2. **Monday**: no quadro interno (grupo do trimestre), o item desse CNPJ é do mesmo **Cliente**.
 
-Se algo não bate, o fundo **não é publicado** (status `DIVERGENTE`) e o painel mostra o motivo, por exemplo
+Se algo não bate, o fundo **não é publicado** (status `DIVERGENTE`) e o painel lateral mostra o motivo, por exemplo
 "Na CVM o administrador é VORTX DTVM LTDA., não Azumi" ou "No Monday o fundo é do cliente LIMINE". Também segura
 fundo cancelado na CVM antes da data-base e CNPJ que não existe no cadastro. Fundo em liquidação ou com item repetido
 no Monday aparece só como aviso.

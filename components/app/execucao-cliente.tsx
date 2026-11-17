@@ -3,7 +3,7 @@
 import * as React from "react"
 import Link from "next/link"
 import { toast } from "sonner"
-import { ArrowLeftIcon, DownloadIcon, SearchIcon, SquareIcon } from "lucide-react"
+import { ArrowLeftIcon, CheckCircle2Icon, DownloadIcon, SearchIcon, SquareIcon, TriangleAlertIcon } from "lucide-react"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Progress } from "@/components/ui/progress"
@@ -172,6 +172,7 @@ function VisaoExecucao({
 
       {aviso && <div className="rounded-lg border border-info/30 bg-info/5 px-4 py-3 text-sm text-info">{aviso}</div>}
       {resumo.erro && <div className="rounded-lg border border-erro/30 bg-erro/5 px-4 py-3 text-sm text-erro">{resumo.erro}</div>}
+      {!rodando && !resumo.erro && resumo.status === "concluido" && <Desfecho contagem={resumo.contagem} simulacao={resumo.modo.startsWith("simular")} />}
 
       <div className="grid gap-2">
         <div className="flex items-baseline justify-between text-xs text-muted-foreground">
@@ -244,6 +245,41 @@ function VisaoExecucao({
       </div>
 
       <Log linhas={logs} vivo={rodando} />
+    </div>
+  )
+}
+
+/** O fim da execução numa frase: quanto deu certo e quanto precisa de alguém (os problemas já estão no topo da lista). */
+function Desfecho({ contagem, simulacao }: { contagem: JobResumo["contagem"]; simulacao: boolean }) {
+  const soma = (f: (s: StatusItem) => boolean) => ORDEM_STATUS.filter(f).reduce((n, s) => n + (contagem[s] ?? 0), 0)
+  const problemas = soma((s) => STATUS_ITEM[s].tom === "aviso" || STATUS_ITEM[s].tom === "erro")
+  const feitos = soma((s) => STATUS_ITEM[s].tom === "ok" || STATUS_ITEM[s].tom === "pronto")
+  const ja = soma((s) => STATUS_ITEM[s].tom === "neutro")
+  const partes = [
+    feitos && `${feitos} ${simulacao ? "seriam feitos" : feitos === 1 ? "feito" : "feitos"}`,
+    ja && `${ja} já estavam ok`,
+  ].filter(Boolean)
+  return (
+    <div
+      className={cn(
+        "flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border px-4 py-3 text-sm",
+        problemas ? "border-aviso/30 bg-aviso/5" : "border-ok/30 bg-ok/5"
+      )}
+    >
+      {problemas ? <TriangleAlertIcon className="size-4 text-aviso" aria-hidden /> : <CheckCircle2Icon className="size-4 text-ok" aria-hidden />}
+      <span>
+        {simulacao ? "Simulação pronta" : "Pronto"}
+        {partes.length ? `: ${partes.join(" · ")}` : ""}.
+        {problemas > 0 && (
+          <span className="text-aviso">
+            {" "}
+            {problemas} {problemas === 1 ? "precisa" : "precisam"} de alguém — {problemas === 1 ? "está" : "estão"} no topo da lista.
+          </span>
+        )}
+      </span>
+      <Link href="/painel" className={cn(buttonVariants({ variant: "outline", size: "sm" }), "ml-auto")}>
+        Voltar ao painel
+      </Link>
     </div>
   )
 }
