@@ -369,6 +369,20 @@ export function semAtividade(adm: AdmPainel) {
   )
 }
 
+/** Ordem na lista: primeiro o que dá para rodar, depois o que só uma pessoa resolve, por último quem ainda está carregando. */
+export function prioridade(adm: AdmPainel, painel: Painel) {
+  const p = proximoPasso(adm, painel)
+  if (p.tipo === "ver") return 0
+  if (p.tipo === "executar" || p.tipo === "manual") return 1
+  if (contarProblemas(adm)) return 2
+  return 3
+}
+
+/** Ainda carregando e sem nada para fazer por enquanto (não conta como "precisa de você"). */
+export function soCarregando(adm: AdmPainel, painel: Painel) {
+  return proximoPasso(adm, painel).tipo === "carregando" && !contarProblemas(adm)
+}
+
 export type Grupo = "atencao" | "emDia" | "parado"
 
 export function grupoDe(adm: AdmPainel, painel: Painel): Grupo {

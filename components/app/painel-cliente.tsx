@@ -40,9 +40,11 @@ import {
   contarProblemas,
   etapasDe,
   grupoDe,
+  prioridade,
   problemasDe,
   proximoPasso,
   resumoGeral,
+  soCarregando,
   type Comando,
   type Etapa,
   type EstadoEtapa,
@@ -90,7 +92,11 @@ export function PainelCliente() {
 
   const grupos = React.useMemo(() => {
     const g = { atencao: [] as AdmPainel[], emDia: [] as AdmPainel[], parado: [] as AdmPainel[] }
-    if (painel) for (const a of painel.administradoras) g[grupoDe(a, painel)].push(a)
+    if (painel) {
+      for (const a of painel.administradoras) g[grupoDe(a, painel)].push(a)
+      // sort estável: dentro da mesma prioridade, a ordem da configuração
+      g.atencao.sort((x, y) => prioridade(x, painel) - prioridade(y, painel))
+    }
     return g
   }, [painel])
 
@@ -169,7 +175,10 @@ function Cabecalho({
   driveOk: boolean
 }) {
   const r = painel ? resumoGeral(painel) : null
-  const precisam = painel ? painel.administradoras.filter((a) => grupoDe(a, painel) === "atencao").length : 0
+  const atencao = painel ? painel.administradoras.filter((a) => grupoDe(a, painel) === "atencao") : []
+  // quem só está carregando não "precisa de você" (ainda): o título diz que está conferindo
+  const precisam = atencao.filter((a) => !soCarregando(a, painel!)).length
+  const lendo = atencao.length - precisam
   const pct = r && r.ativos ? Math.round((r.emDia / r.ativos) * 100) : 0
   return (
     <header className="grid gap-5">
@@ -197,6 +206,10 @@ function Cabecalho({
           {!r ? (
             <>
               Painel <span className="font-serif font-normal italic text-muted-foreground">de entrega</span>
+            </>
+          ) : !precisam && lendo ? (
+            <>
+              Conferindo <span className="font-serif font-normal italic text-muted-foreground">o trimestre…</span>
             </>
           ) : precisam ? (
             <>
