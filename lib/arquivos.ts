@@ -2,7 +2,9 @@ import fs from "node:fs"
 import path from "node:path"
 import { existe, listar, nomeBase, tamanho } from "./vfs"
 import { AsyncLocalStorage } from "node:async_hooks"
-import { resolverPasta, type AdministradoraCfg, type Config } from "./config"
+import { expandirPastas, resolverPasta, type AdministradoraCfg, type Config } from "./config"
+
+export { expandirPastas }
 
 export type ArquivoCvm = {
   arquivo: string
@@ -59,12 +61,20 @@ export function listagemEmCache<T>(chave: string, ler: () => T): T {
   return m.get(chave) as T
 }
 
+/**
+ * PDF que não traz CNPJ nem parece relatório (boleto, escritura, carteira...) não é tratado como relatório:
+ * fica fora das contagens e das pendências em vez de travar o envio.
+ */
+export function pareceRelatorio(nome: string, cnpj: string | null) {
+  return !!cnpj || /^(CVM|NIX)[_\s-]|FIDC|FUNDO|\bFIC\b|FIAGRO|TRIMESTRAL|INFORME/i.test(nome)
+}
+
 /** Lista PDFs de uma pasta (não recursivo) com fundo/CNPJ extraídos do nome. O tamanho é lido só se for usado. */
 export function listarPdfs(pasta: string, grupo = nomeBase(pasta)): ArquivoCvm[] {
   return listagemEmCache(`pdfs|${pasta}|${grupo}`, () => {
     if (!existe(pasta)) return []
     return listar(pasta)
-      .filter((d) => !d.dir && /\.pdf$/i.test(d.nome))
+      .filter((d) => !d.dir && /\.pdf$/i.test(d.nome) && pareceRelatorio(d.nome, parseNomeArquivo(d.nome).cnpj))
       .map((d) => {
         const arquivo = path.join(/*turbopackIgnore: true*/ pasta, d.nome)
         const item = { arquivo, nome: d.nome, grupo, ...parseNomeArquivo(d.nome) } as ArquivoCvm
@@ -76,9 +86,56 @@ export function listarPdfs(pasta: string, grupo = nomeBase(pasta)): ArquivoCvm[]
   })
 }
 
-/** PDFs das pastas de origem da administradora (ou das pastas informadas). */
+/** Nome sem extensão e sem o sufixo de cópia ("_1", " (2)", " - Copia"). */
+const nomeSemCopia = (nome: string) =>
+  nome
+    .replace(/\.[^.]+$/, "")
+    .replace(/(\s*-\s*c[oó]pia(\s*\(\d+\))?|\s*\(\d+\)|_\d{1,2})$/i, "")
+    .trim()
+    .toLowerCase()
+
+/**
+ * O mesmo relatório gerado duas vezes (mesmo nome, só com "_1"/" (2)" no fim — e mesmo tamanho, quando dá
+ * para saber) conta uma vez só: fica o sem sufixo. PDFs com nomes diferentes para o mesmo CNPJ continuam
+ * repetidos (alguém precisa escolher).
+ */
+export function semCopias(lista: ArquivoCvm[]): ArquivoCvm[] {
+  const porCnpj = new Map<string, ArquivoCvm[]>()
+  for (const a of lista) if (a.cnpj) porCnpj.set(a.cnpj, [...(porCnpj.get(a.cnpj) ?? []), a])
+  const fora = new Set<ArquivoCvm>()
+  for (const grupo of porCnpj.values()) {
+    if (grupo.length < 2) continue
+    const base = nomeSemCopia(grupo[0].nome)
+    if (!grupo.every((a) => nomeSemCopia(a.nome) === base)) continue
+    const tamanhos = grupo.map((a) => a.tamanho)
+    if (tamanhos.every((t) => t > 0) && new Set(tamanhos).size > 1) continue
+    const fica = grupo.find((a) => a.nome.replace(/\.[^.]+$/, "").trim().toLowerCase() === base) ?? grupo[0]
+    for (const a of grupo) if (a !== fica) fora.add(a)
+  }
+  return fora.size ? lista.filter((a) => !fora.has(a)) : lista
+}
+
+/** PDFs das pastas informadas (curingas expandidos), sem cópias do mesmo relatório. */
+export function listarRelatorios(cfg: Config, pastas: string[] | undefined): ArquivoCvm[] {
+  return semCopias(expandirPastas(cfg, pastas).flatMap((p) => listarPdfs(resolverPasta(cfg, p))))
+}
+
+/**
+ * Relatórios da administradora: as pastas de origem (ou as informadas). Uma versão em `pastas.revisoes`
+ * substitui a da origem do mesmo CNPJ (relatório refeito depois do envio) e entra mesmo se a origem não tiver.
+ */
 export function arquivosDaAdministradora(cfg: Config, adm: AdministradoraCfg, pastas?: string[]): ArquivoCvm[] {
-  return (pastas ?? adm.pastas.origem).flatMap((p) => listarPdfs(resolverPasta(cfg, p)))
+  const base = listarRelatorios(cfg, pastas ?? adm.pastas.origem)
+  if (pastas || !adm.pastas.revisoes?.length) return base
+  const revisoes = listarRelatorios(cfg, adm.pastas.revisoes).filter((a) => !/^NIX[_\s-]/i.test(a.nome))
+  if (!revisoes.length) return base
+  const revistos = new Set(revisoes.map((a) => a.cnpj).filter(Boolean))
+  return [...base.filter((a) => !(a.cnpj && revistos.has(a.cnpj))), ...revisoes]
+}
+
+/** Relatórios NIX da administradora (curingas expandidos, sem cópias). */
+export function nixDaAdministradora(cfg: Config, adm: AdministradoraCfg): ArquivoCvm[] {
+  return listarRelatorios(cfg, adm.pastas.nix)
 }
 
 /** Filtro por nome ou CNPJ (com ou sem pontuação). */

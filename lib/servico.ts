@@ -1,6 +1,6 @@
 import "server-only"
 import path from "node:path"
-import { administradora, carregarConfig, grupoMonday, pastasMonday, resolverPasta, type Canal, type Config } from "./config"
+import { administradora, carregarConfig, grupoMonday, pastasMonday, resolverPasta, type Canal, type Config, expandirPastas } from "./config"
 import { comCacheDeListagem, listagemEmCache, listarPdfs } from "./arquivos"
 import { conferirProtocolos } from "./protocolos"
 import type { ModoFnet } from "./fundosnet/pipeline"
@@ -14,6 +14,7 @@ import { loadSecrets } from "./secrets"
 import { naVercel } from "./rede"
 import { conferenciaPainel, conferidorDoPainel, lerLiberados, situacaoCvm, type ConferenciaPainel, type SituacaoCvm } from "./conferencia"
 import { existe, listar } from "./vfs"
+import { coberturaDe, type CoberturaPainel } from "./cobertura"
 
 export type TipoExecucao = Canal
 
@@ -134,6 +135,8 @@ export type AdmPainel = {
   monday: (StatusBoard & { pastas: string[]; pdfs: number; atualizadoEm?: string }) | null
   /** pacote do trimestre (zips para o board EXT): liberado só sem pendências */
   pacote: ResumoPacote | null
+  /** Monday × pasta: fundos do quadro interno sem relatório onde o app lê (e onde o PDF foi achado) */
+  cobertura: CoberturaPainel | null
   /** CVM × Monday: fundos que não podem ser publicados (administrador/gestor na CVM ou Cliente no Monday não batem) */
   conferencia: ConferenciaPainel | null
   /** quadro interno (Lastro 2026): itens do cliente e quantos já têm protocolo / relatório */
@@ -191,12 +194,12 @@ async function montarPainelInterno(forcarMonday: boolean): Promise<Painel> {
   const interno = statusInterno(cfg, forcarMonday)
 
   const administradoras = cfg.administradoras.map((a): AdmPainel => {
-    const aEnviar = a.pastas.origem.map((o) => infoPasta(cfg, o))
+    const aEnviar = expandirPastas(cfg, a.pastas.origem).map((o) => infoPasta(cfg, o))
     const publicados = a.pastas.publicados ? infoPasta(cfg, a.pastas.publicados) : null
     // protocolos costumam ter subpastas (ex.: ID\0.Protocolos\Anexados)
     const protocolos = a.pastas.protocolos ? infoPasta(cfg, a.pastas.protocolos, true) : null
     const cob = a.canais.includes("fundosnet") ? conferirProtocolos(cfg, a) : null
-    const pastasMon = a.monday ? pastasMonday(a) : []
+    const pastasMon = a.monday ? pastasMonday(cfg, a) : []
     const pdfsMonday = pastasMon.reduce((s, p) => s + (p === a.pastas.publicados && publicados ? publicados.pdfs : infoPasta(cfg, p).pdfs), 0)
     return {
       id: a.id,
@@ -216,6 +219,7 @@ async function montarPainelInterno(forcarMonday: boolean): Promise<Painel> {
         : null,
       pacote: a.canais.includes("pacote") ? resumoPacote(cfg, a, conferidorDoPainel(cfg, a)) : null,
       conferencia: conferenciaPainel(cfg, a),
+      cobertura: coberturaDe(cfg, a),
       interno:
         a.canais.includes("interno") && a.clienteInterno
           ? {

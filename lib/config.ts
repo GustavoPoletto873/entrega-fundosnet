@@ -1,4 +1,5 @@
 import fs from "node:fs"
+import { listar } from "./vfs"
 import path from "node:path"
 
 /**
@@ -51,6 +52,10 @@ export type AdministradoraCfg = {
     protocolos?: string
     /** relatórios NIX */
     nix?: string[]
+    /** onde mais procurar relatórios que faltam (recursivo), além das pastas "de relatórios" acima das configuradas */
+    busca?: string[]
+    /** versões refeitas depois do envio: substituem a da origem com o mesmo CNPJ (aceita curinga, ex.: "CONCLUIDOS *") */
+    revisoes?: string[]
   }
   email?: EmailCfg
 }
@@ -59,6 +64,8 @@ export type MondayInternoCfg = {
   boardId: number
   grupo: string
   colunaCnpj: string
+  /** outra coluna com o CNPJ (ex.: a formatada): usada quando a principal não tem um CNPJ válido */
+  colunaCnpjAlternativa?: string
   colunaCliente?: string
   colunaProtocolo: string
   /** coluna de arquivo para o relatório CVM por fundo (null = não anexa relatório) */
@@ -126,8 +133,31 @@ export function administradora(cfg: Config, id: string): AdministradoraCfg {
 }
 
 /** Pastas de onde sai o que vai para o Monday (para quem entrega na CVM: os já publicados). */
-export function pastasMonday(adm: AdministradoraCfg): string[] {
-  return adm.monday?.pastas ?? adm.pastas.origem
+/**
+ * Pastas da config com curinga no último trecho ("PLANNER\Relatórios CVM\PARTE *") viram as subpastas que
+ * existem, em ordem natural (PARTE 2 antes de PARTE 10). Pasta nova que segue o padrão entra sozinha.
+ */
+export function expandirPastas(cfg: Config, lista: string[] | undefined): string[] {
+  const out: string[] = []
+  for (const p of lista ?? []) {
+    const m = p.match(/^(.*)[\\/]([^\\/]*\*[^\\/]*)$/)
+    if (!m) {
+      out.push(p)
+      continue
+    }
+    const [, pai, padrao] = m
+    const re = new RegExp(`^${padrao.split("*").map((t) => t.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`, "i")
+    const subs = listar(resolverPasta(cfg, pai))
+      .filter((d) => d.dir && re.test(d.nome))
+      .map((d) => d.nome)
+      .sort((a, b) => a.localeCompare(b, "pt-BR", { numeric: true }))
+    for (const s of subs) out.push(`${pai}\\${s}`)
+  }
+  return out
+}
+
+export function pastasMonday(cfg: Config, adm: AdministradoraCfg): string[] {
+  return expandirPastas(cfg, adm.monday?.pastas ?? adm.pastas.origem)
 }
 
 export function grupoMonday(cfg: Config, adm: AdministradoraCfg): string {

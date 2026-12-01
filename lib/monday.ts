@@ -2,6 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 // comum (sem Playwright): este módulo é usado pelo painel, que também roda na Vercel
 import { soDigitos, formatarCnpj } from "./fundosnet/comum"
+import { normalizarCnpj } from "./cnpj"
 import { listarPdfs, type ArquivoCvm } from "./arquivos"
 import { grupoMonday, pastasMonday, resolverPasta, type AdministradoraCfg, type Config } from "./config"
 import type { Job } from "./jobs"
@@ -103,8 +104,7 @@ export class MondayClient {
     return brutos
       .filter((it) => !ehLinhaDePacote(it.name))
       .map((it) => {
-        const dig = soDigitos(it.valores[colunaCnpj]?.text ?? "")
-        return { id: it.id, name: it.name, cnpj: dig.length === 14 ? dig : null, arquivos: nomesDeArquivos(it.valores[colunaArquivo]?.value) }
+        return { id: it.id, name: it.name, cnpj: normalizarCnpj(it.valores[colunaCnpj]?.text), arquivos: nomesDeArquivos(it.valores[colunaArquivo]?.value) }
       })
   }
 
@@ -296,7 +296,7 @@ export type OpcoesMonday = {
 }
 
 export function arquivosMonday(cfg: Config, adm: AdministradoraCfg, pastas?: string[]): ArquivoCvm[] {
-  return (pastas ?? pastasMonday(adm)).flatMap((p) => listarPdfs(resolverPasta(cfg, p)))
+  return (pastas ?? pastasMonday(cfg, adm)).flatMap((p) => listarPdfs(resolverPasta(cfg, p)))
 }
 
 export async function executarMonday(cfg: Config, adm: AdministradoraCfg, opts: OpcoesMonday, job: Job) {

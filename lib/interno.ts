@@ -1,9 +1,10 @@
-import { listarPdfs, type ArquivoCvm } from "./arquivos"
-import { nomeProtocoloPadrao, nomeRelatorioPadrao, resolverPasta, type AdministradoraCfg, type Config } from "./config"
+import { arquivosDaAdministradora, type ArquivoCvm } from "./arquivos"
+import { nomeProtocoloPadrao, nomeRelatorioPadrao, type AdministradoraCfg, type Config } from "./config"
 import type { Job, StatusItem } from "./jobs"
 import { MANTER_LEITURA_MS, MondayClient, acharGrupo, nomesDeArquivos, type ItemBruto } from "./monday"
 import { conferirProtocolos } from "./protocolos"
 import { formatarCnpj, soDigitos } from "./fundosnet/comum"
+import { primeiroCnpjValido } from "./cnpj"
 import { fecharItemInterno } from "./nuvem/comum"
 import { emSegundoPlano, rodandoEmSegundoPlano } from "./segundo-plano"
 
@@ -19,11 +20,29 @@ export type OpcoesInterno = { modo: "simular" | "enviar"; limite?: number; filtr
 export type StatusInternoCliente = { itens: number; comProtocolo: number; comRelatorio: number }
 export type StatusInterno = { porCliente: Record<string, StatusInternoCliente>; atualizadoEm?: string; carregando: boolean; erro?: string }
 
+/** Um item do grupo do trimestre (para a conferência Monday × pasta). */
+export type ItemInterno = { nome: string; cnpj: string | null; cliente: string; temProtocolo: boolean; temRelatorio: boolean }
+
 type LeituraInterno = {
   porCliente: Record<string, StatusInternoCliente>
   /** CNPJ → valores da coluna "Cliente" dos itens com esse CNPJ no grupo do trimestre (conferência CVM × Monday) */
   clientes: Record<string, string[]>
+  itens: ItemInterno[]
 }
+
+/** CNPJ do item: a coluna de dígitos, ou a formatada quando a primeira estiver errada (dígito verificador). */
+function cnpjDoItem(cfg: Config, it: ItemBruto) {
+  const int = cfg.monday.interno!
+  return primeiroCnpjValido(it.valores[int.colunaCnpj]?.text, int.colunaCnpjAlternativa ? it.valores[int.colunaCnpjAlternativa]?.text : null)
+}
+
+const colunasInterno = (int: NonNullable<Config["monday"]["interno"]>) => [
+  int.colunaCnpj,
+  int.colunaProtocolo,
+  ...(int.colunaCnpjAlternativa ? [int.colunaCnpjAlternativa] : []),
+  ...(int.colunaCliente ? [int.colunaCliente] : []),
+  ...(int.colunaRelatorio ? [int.colunaRelatorio] : []),
+]
 const gi = globalThis as unknown as { __statusInterno?: ({ quando: number; erro?: string } & LeituraInterno) | null }
 const TTL_INTERNO_MS = 60_000
 
@@ -34,20 +53,23 @@ async function lerQuadroInterno(cfg: Config): Promise<LeituraInterno> {
   const [board] = await mc.boards([int.boardId])
   const grupo = board && acharGrupo(board.groups, int.grupo)
   if (!grupo) throw new Error(`Grupo "${int.grupo}" não encontrado no quadro interno`)
-  const colunas = [int.colunaCnpj, int.colunaProtocolo, ...(int.colunaCliente ? [int.colunaCliente] : []), ...(int.colunaRelatorio ? [int.colunaRelatorio] : [])]
-  const itens = await mc.itensBrutos(int.boardId, grupo.id, colunas)
+  const itens = await mc.itensBrutos(int.boardId, grupo.id, colunasInterno(int))
   const porCliente: Record<string, StatusInternoCliente> = {}
   const clientes: Record<string, string[]> = {}
+  const lista: ItemInterno[] = []
   for (const it of itens) {
     const cli = (int.colunaCliente ? it.valores[int.colunaCliente]?.text : "")?.trim().toUpperCase() || "—"
     const s = (porCliente[cli] ??= { itens: 0, comProtocolo: 0, comRelatorio: 0 })
     s.itens++
-    if (nomesDeArquivos(it.valores[int.colunaProtocolo]?.value).length) s.comProtocolo++
-    if (int.colunaRelatorio && nomesDeArquivos(it.valores[int.colunaRelatorio]?.value).length) s.comRelatorio++
-    const cnpj = soDigitos(it.valores[int.colunaCnpj]?.text ?? "")
-    if (cnpj.length === 14) (clientes[cnpj] ??= []).push(cli)
+    const temProtocolo = nomesDeArquivos(it.valores[int.colunaProtocolo]?.value).length > 0
+    const temRelatorio = !!int.colunaRelatorio && nomesDeArquivos(it.valores[int.colunaRelatorio]?.value).length > 0
+    if (temProtocolo) s.comProtocolo++
+    if (temRelatorio) s.comRelatorio++
+    const cnpj = cnpjDoItem(cfg, it)
+    if (cnpj) (clientes[cnpj] ??= []).push(cli)
+    lista.push({ nome: it.name, cnpj, cliente: cli, temProtocolo, temRelatorio })
   }
-  return { porCliente, clientes }
+  return { porCliente, clientes, itens: lista }
 }
 
 async function lerInterno(cfg: Config) {
@@ -57,7 +79,13 @@ async function lerInterno(cfg: Config) {
     // falha passageira (rede): mantém a última leitura boa e tenta de novo no próximo ciclo
     const anterior = gi.__statusInterno
     if (anterior && !anterior.erro && Object.keys(anterior.porCliente).length && Date.now() - anterior.quando < MANTER_LEITURA_MS) return
-    gi.__statusInterno = { quando: Date.now(), porCliente: anterior?.porCliente ?? {}, clientes: anterior?.clientes ?? {}, erro: e instanceof Error ? e.message : String(e) }
+    gi.__statusInterno = {
+      quando: Date.now(),
+      porCliente: anterior?.porCliente ?? {},
+      clientes: anterior?.clientes ?? {},
+      itens: anterior?.itens ?? [],
+      erro: e instanceof Error ? e.message : String(e),
+    }
   }
 }
 
@@ -74,6 +102,12 @@ export function clientesInternoEmCache(): { clientes: Map<string, string[]> | nu
   const c = gi.__statusInterno
   if (!c || (!Object.keys(c.clientes ?? {}).length && c.erro)) return { clientes: null, erro: c?.erro }
   return { clientes: new Map(Object.entries(c.clientes ?? {})) }
+}
+
+/** Itens do grupo do trimestre da última leitura (null enquanto o quadro não foi lido). */
+export function itensInternoEmCache(): ItemInterno[] | null {
+  const c = gi.__statusInterno
+  return c && c.itens?.length ? c.itens : null
 }
 
 /** Nunca espera: devolve o último retrato e relê o quadro em segundo plano quando passa de 60 s (ou com `forcar`). */
@@ -127,18 +161,17 @@ export async function planejarInterno(cfg: Config, adm: AdministradoraCfg, opts:
   const grupo = acharGrupo(board.groups, int.grupo)
   if (!grupo) throw new Error(`Grupo "${int.grupo}" não existe em "${board.name}"`)
 
-  const colunas = [int.colunaCnpj, int.colunaProtocolo, ...(int.colunaCliente ? [int.colunaCliente] : []), ...(int.colunaRelatorio ? [int.colunaRelatorio] : [])]
-  const itens = await mc.itensBrutos(int.boardId, grupo.id, colunas)
+  const itens = await mc.itensBrutos(int.boardId, grupo.id, colunasInterno(int))
   const porCnpj = new Map<string, ItemBruto[]>()
   for (const it of itens) {
-    const d = soDigitos(it.valores[int.colunaCnpj]?.text ?? "")
-    if (d.length === 14) porCnpj.set(d, [...(porCnpj.get(d) ?? []), it])
+    const d = cnpjDoItem(cfg, it)
+    if (d) porCnpj.set(d, [...(porCnpj.get(d) ?? []), it])
   }
   const cliente = (it: ItemBruto) => (int.colunaCliente ? it.valores[int.colunaCliente]?.text?.trim() : "") ?? ""
 
   // fonte: publicados (+ protocolo encontrado) para quem entrega na CVM; senão, pastas de origem (só relatório)
   const conf = adm.canais.includes("fundosnet") ? conferirProtocolos(cfg, adm) : null
-  let lista: ArquivoCvm[] = conf ? conf.lista : adm.pastas.origem.flatMap((p) => listarPdfs(resolverPasta(cfg, p)))
+  let lista: ArquivoCvm[] = conf ? conf.lista : arquivosDaAdministradora(cfg, adm)
   if (opts.filtro) {
     const f = opts.filtro.toLowerCase()
     lista = lista.filter((a) => a.nome.toLowerCase().includes(f) || (a.cnpj ?? "").includes(soDigitos(f) || "§"))

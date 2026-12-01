@@ -1,12 +1,13 @@
 import "server-only"
 import path from "node:path"
 import { acharPdfComCnpj, arquivosDaAdministradora, cnpjsRepetidos, filtrarArquivos } from "../arquivos"
-import { nomeProtocoloPadrao, pastaPacote, pastasMonday, resolverPasta, type AdministradoraCfg, type Config } from "../config"
+import { nomeProtocoloPadrao, pastaPacote, resolverPasta, type AdministradoraCfg, type Config } from "../config"
 import { planejarInterno } from "../interno"
 import { MondayClient } from "../monday"
 import { SUBPASTAS, montarConteudo, zipsDoPacote } from "../pacote"
 import { conferirProtocolos } from "../protocolos"
 import { existe, relativoAoTrimestre } from "../vfs"
+import { pastasDeBusca } from "../cobertura"
 import { conferidorDaExecucao, conferidorFresco, lerLiberados, textoVeredicto, type Veredicto } from "../conferencia"
 import type { ItemPlanoFnet, PastaParaVarrer, PlanoFnet, PlanoInternoNuvem, PlanoPacote } from "./comum"
 
@@ -22,8 +23,10 @@ export function pastasParaVarrer(cfg: Config): PastaParaVarrer[] {
   const mapa = new Map<string, boolean>([["", false]])
   const add = (p: string | undefined, recursivo = false) => {
     if (!p) return
-    const r = relativoAoTrimestre(resolverPasta(cfg, p), cfg.trimestre.pastaBase)
-    if (r !== null) mapa.set(r, (mapa.get(r) ?? false) || recursivo)
+    // curinga ("PARTE *"): o navegador não sabe quais subpastas existem — varre a pasta de cima inteira
+    const curinga = /[\/][^\/]*\*[^\/]*$/.test(p)
+    const r = relativoAoTrimestre(resolverPasta(cfg, curinga ? p.replace(/[\/][^\/]*$/, "") : p), cfg.trimestre.pastaBase)
+    if (r !== null) mapa.set(r, (mapa.get(r) ?? false) || recursivo || curinga)
   }
   for (const a of cfg.administradoras) {
     a.pastas.origem.forEach((p) => add(p))
@@ -31,7 +34,10 @@ export function pastasParaVarrer(cfg: Config): PastaParaVarrer[] {
     // protocolos costumam ter subpastas (ex.: "Anexados")
     add(a.pastas.protocolos, true)
     a.pastas.nix?.forEach((p) => add(p))
-    if (a.monday) pastasMonday(a).forEach((p) => add(p))
+    a.pastas.revisoes?.forEach((p) => add(p))
+    // conferência Monday × pasta: procura relatórios esquecidos nas pastas de relatórios do cliente
+    if (a.clienteInterno) pastasDeBusca(cfg, a).forEach((p) => add(p, true))
+    if (a.monday) (a.monday.pastas ?? a.pastas.origem).forEach((p) => add(p))
   }
   return [...mapa].map(([r, recursivo]) => ({ rel: r, recursivo }))
 }

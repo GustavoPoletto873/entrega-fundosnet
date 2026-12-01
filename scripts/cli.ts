@@ -4,6 +4,7 @@
  *   npm run cli -- config
  *   npm run cli -- arquivos  <ADM> [--pasta DIR]
  *   npm run cli -- conferir  [ADM]                 (CVM × Monday: administrador/gestor na CVM e Cliente no quadro interno)
+ *   npm run cli -- cobertura [ADM] [--copiar]      (Monday × pasta: fundos do quadro interno sem relatório; --copiar traz os achados)
  *   (fundosnet/pacote/email: fundo divergente fica de fora; --liberar CNPJ[,CNPJ] publica esses mesmo assim)
  *   npm run cli -- fundosnet <ADM> [--enviar] [--monday] [--limite N] [--filtro TXT] [--pasta DIR] [--visivel] [--organizar]
  *                 (--monday: depois do envio, anexa no board EXT os publicados que faltam)
@@ -35,6 +36,7 @@ import { criarZip, dividirEmLotes } from "../lib/zip"
 import { loadSecrets } from "../lib/secrets"
 import { conferirAdministradora } from "../lib/conferencia"
 import { cadastroCvm } from "../lib/cvm"
+import { coberturaDe, copiarAchados } from "../lib/cobertura"
 
 type Args = { _: string[]; flags: Record<string, string | boolean> }
 
@@ -95,7 +97,7 @@ async function main() {
         for (const o of a.pastas.origem) linha("a enviar", o)
         if (a.pastas.publicados) linha("publicados", a.pastas.publicados)
         if (a.pastas.protocolos) linha("protocolos", a.pastas.protocolos)
-        if (a.monday) console.log(`   monday      board ${a.monday.boardId}, grupo "${grupoMonday(cfg, a)}", PDFs de: ${pastasMonday(a).join(" | ")}`)
+        if (a.monday) console.log(`   monday      board ${a.monday.boardId}, grupo "${grupoMonday(cfg, a)}", PDFs de: ${pastasMonday(cfg, a).join(" | ")}`)
       }
       console.log(`\nMonday token ${sec.raw.MONDAY_TOKEN ? "ok" : "AUSENTE"} — e-mail de ${cfg.email.remetente} (${cfg.email.transporte}, senha ${sec.raw.SMTP_PASS ? "ok" : "ausente"})`)
       return
@@ -128,6 +130,31 @@ async function main() {
         if (!r.divergentes.length && !r.avisos.length) console.log("   tudo confere")
       }
       console.log(`\n${total} divergência(s) — esses fundos não são publicados até alguém resolver (ou liberar na execução)`)
+      return
+    }
+
+    case "cobertura": {
+      // Monday × pasta: fundos do quadro interno sem relatório onde o app lê; --copiar copia os achados (nunca sobrescreve)
+      const alvos = admId ? [administradora(cfg, admId)] : cfg.administradoras.filter((a) => a.clienteInterno)
+      await Promise.all([cadastroCvm(), clientesInternoAgora(cfg)])
+      for (const adm of alvos) {
+        const c = coberturaDe(cfg, adm)
+        if (!c) continue
+        console.log(`\n${adm.id.padEnd(9)} ${c.comRelatorio} de ${c.itens} fundo(s) do Monday com relatório`)
+        const rotulo = { publicados: "→ Publicados (já entregue)", envio: "→ pasta de envio (não entregue)", relatorios: "→ pasta de relatórios" }
+        for (const f of c.faltando)
+          console.log(
+            f.situacao === "achado"
+              ? `   ↪ ${formatarCnpj(f.cnpj)}  ${f.nome}\n       ${f.origem}  ${rotulo[f.para!]}`
+              : f.situacao === "outro"
+                ? `   · ${formatarCnpj(f.cnpj)}  ${f.nome} — não é do cliente na CVM (${f.motivo})`
+                : `   ✗ ${formatarCnpj(f.cnpj)}  ${f.nome} — sem relatório`
+          )
+        if (flags.copiar && c.faltando.some((f) => f.situacao === "achado")) {
+          const r = copiarAchados(cfg, adm)
+          console.log(`   copiados: ${r.copiados}${r.jaExistiam.length ? ` · já estavam no destino: ${r.jaExistiam.length}` : ""}`)
+        }
+      }
       return
     }
 

@@ -1,23 +1,23 @@
 import fs from "node:fs"
 import path from "node:path"
-import { listarPdfs, type ArquivoCvm } from "./arquivos"
+import { arquivosDaAdministradora, listarRelatorios, nixDaAdministradora, type ArquivoCvm } from "./arquivos"
 import {
   grupoMonday,
   nomeNixPadrao,
   nomeProtocoloPadrao,
   nomeRelatorioPadrao,
   pastaPacote,
-  resolverPasta,
   type AdministradoraCfg,
   type Config,
 } from "./config"
 import type { Job } from "./jobs"
 import { MondayClient, PREFIXO_PACOTE, invalidarStatusMonday, nomesDeArquivos } from "./monday"
-import { conferirProtocolos } from "./protocolos"
+import { conferirProtocolos, nomesConferem } from "./protocolos"
 import { criarZipComNomes } from "./zip"
 import { formatarCnpj } from "./fundosnet/comum"
 import { nomeBase } from "./vfs"
 import { conferidorFresco, textoVeredicto, type Conferidor } from "./conferencia"
+import { cadastroCvmAgora } from "./cvm"
 
 /**
  * Pacote do trimestre por administradora:
@@ -39,16 +39,24 @@ export type ConteudoPacote = {
   /** motivos que bloqueiam a geração (o botão só libera sem nenhum) */
   bloqueios: string[]
   /** detalhes por arquivo dos bloqueios (para o relatório da execução) */
-  problemas: { arquivo: string; fundo: string; cnpj: string | null; detalhe: string; tipo: "SEM_CNPJ" | "DUPLICADO" | "SEM_PROTOCOLO" | "DIVERGENTE" }[]
+  problemas: {
+    arquivo: string
+    fundo: string
+    cnpj: string | null
+    detalhe: string
+    tipo: "SEM_CNPJ" | "DUPLICADO" | "SEM_PROTOCOLO" | "DIVERGENTE"
+    /** PDF repetido cujo nome não bate com o fundo deste CNPJ na CVM: provavelmente o CNPJ do nome está errado */
+    cnpjDeOutro?: string
+  }[]
 }
 
 function fontesRelatorios(cfg: Config, adm: AdministradoraCfg): ArquivoCvm[] {
   // quem entrega na CVM: o que já foi publicado; os demais: o que está nas pastas de origem
-  if (adm.canais.includes("fundosnet") && adm.pastas.publicados) return listarPdfs(resolverPasta(cfg, adm.pastas.publicados))
-  return adm.pastas.origem.flatMap((p) => listarPdfs(resolverPasta(cfg, p))).filter((a) => !/^NIX[_\s-]/i.test(a.nome))
+  if (adm.canais.includes("fundosnet") && adm.pastas.publicados) return listarRelatorios(cfg, [adm.pastas.publicados])
+  return arquivosDaAdministradora(cfg, adm).filter((a) => !/^NIX[_\s-]/i.test(a.nome))
 }
 
-function verificar(lista: ArquivoCvm[], rotulo: string, c: ConteudoPacote) {
+function verificar(lista: ArquivoCvm[], rotulo: string, c: ConteudoPacote, nomeNaCvm?: (cnpj: string) => string | null) {
   const porCnpj = new Map<string, ArquivoCvm[]>()
   for (const a of lista) {
     if (!a.cnpj) {
@@ -58,20 +66,25 @@ function verificar(lista: ArquivoCvm[], rotulo: string, c: ConteudoPacote) {
     porCnpj.set(a.cnpj, [...(porCnpj.get(a.cnpj) ?? []), a])
   }
   for (const [cnpj, arqs] of porCnpj)
-    if (arqs.length > 1)
+    if (arqs.length > 1) {
+      // nomes de fundos diferentes no mesmo CNPJ: a CVM diz qual é o certo (o outro está com o CNPJ trocado)
+      const naCvm = nomeNaCvm?.(cnpj) ?? null
+      const bate = (a: ArquivoCvm) => !naCvm || nomesConferem(a.fundo, naCvm)
+      const algumBate = arqs.some(bate)
       for (const a of arqs) {
-        // "<CNPJ>.pdf" sozinho é o padrão de protocolo da Limine: provavelmente protocolo salvo na pasta errada
-        const pareceProtocolo = /^\d{14}(\s*\(\d+\))?\.pdf$/i.test(a.nome)
+        const trocado = !!naCvm && algumBate && !bate(a)
         c.problemas.push({
           arquivo: `${a.grupo}/${a.nome}`,
           fundo: a.fundo,
           cnpj,
           tipo: "DUPLICADO",
-          detalhe: pareceProtocolo
-            ? `${rotulo}: "${a.nome}" parece um protocolo salvo na pasta de relatórios — mova para a pasta de protocolos`
-            : `${rotulo}: ${arqs.length} PDFs para ${formatarCnpj(cnpj)} — deixe só o correto`,
+          cnpjDeOutro: trocado ? naCvm! : undefined,
+          detalhe: trocado
+            ? `${rotulo}: "${a.fundo}" está com o CNPJ ${formatarCnpj(cnpj)}, que na CVM é de ${naCvm} — corrija o CNPJ no nome do arquivo`
+            : `${rotulo}: ${arqs.length} PDFs para ${formatarCnpj(cnpj)} — deixe só o que foi entregue`,
         })
       }
+    }
   return [...porCnpj.values()].filter((a) => a.length === 1).map((a) => a[0])
 }
 
@@ -83,10 +96,13 @@ export function montarConteudo(cfg: Config, adm: AdministradoraCfg, conf: Confer
   const c: ConteudoPacote = { relatorios: [], nix: [], protocolos: [], bloqueios: [], problemas: [] }
   const usaFnet = adm.canais.includes("fundosnet")
 
-  const relatorios = verificar(fontesRelatorios(cfg, adm), "Relatório CVM", c)
+  // nome do fundo na CVM (só o que já está em memória: nunca espera o download)
+  const cad = cadastroCvmAgora().cad
+  const nomeNaCvm = (cnpj: string) => cad?.porCnpj.get(cnpj)?.[0]?.nome ?? null
+  const relatorios = verificar(fontesRelatorios(cfg, adm), "Relatório CVM", c, nomeNaCvm)
   c.relatorios = relatorios.map((a) => ({ origem: a.arquivo, nome: nomeRelatorioPadrao(cfg, a.cnpj!, a.fundo), cnpj: a.cnpj, fundo: a.fundo }))
 
-  const nix = verificar((adm.pastas.nix ?? []).flatMap((p) => listarPdfs(resolverPasta(cfg, p))), "Relatório NIX", c)
+  const nix = verificar(nixDaAdministradora(cfg, adm), "Relatório NIX", c, nomeNaCvm)
   c.nix = nix.map((a) => ({ origem: a.arquivo, nome: nomeNixPadrao(cfg, a.cnpj!, a.fundo), cnpj: a.cnpj, fundo: a.fundo }))
 
   if (conf?.estado === "pronto") {
@@ -110,7 +126,7 @@ export function montarConteudo(cfg: Config, adm: AdministradoraCfg, conf: Confer
   }
 
   // motivos de bloqueio (resumo)
-  const aEnviar = usaFnet ? adm.pastas.origem.flatMap((p) => listarPdfs(resolverPasta(cfg, p))) : []
+  const aEnviar = usaFnet ? arquivosDaAdministradora(cfg, adm) : []
   // arquivo sem CNPJ na pasta de envio não tem como ser entregue: é pendência (renomear ou tirar da pasta)
   for (const a of aEnviar.filter((x) => !x.cnpj))
     c.problemas.push({ arquivo: `${a.grupo}/${a.nome}`, fundo: a.fundo, cnpj: null, tipo: "SEM_CNPJ", detalhe: "Na pasta a enviar, mas sem CNPJ no nome — renomeie ou tire da pasta se não for relatório" })

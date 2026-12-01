@@ -57,12 +57,18 @@ reais), e a API só aceita pedidos da própria página.
   já terminaram e quantos passos dá para rodar agora (as conexões ficam num botão só, que só chama atenção quando
   algo falha). Cada cliente que precisa de algo é **uma linha com uma frase e um botão** — o próximo passo que o app
   faz sozinho ("Enviar à CVM", "Organizar", "Anexar no Monday", "Gerar pacote"…) — e, ao lado, quantos itens
-  precisam de uma pessoa ("10 para conferir"). Os tracinhos coloridos mostram as etapas (Envio CVM → Protocolos →
-  Quadro interno → Pacote EXT → E-mail). Quem está em dia ou sem relatórios vira só um nome no rodapé.
+  precisam de uma pessoa ("10 para conferir"). Os tracinhos coloridos mostram as etapas (Relatórios → Envio CVM →
+  Protocolos → Quadro interno → Pacote EXT → E-mail). Quem está em dia, aguardando algo que não é seu (ex.: pacote
+  esperando relatórios ainda não feitos) ou sem relatórios vira só um nome no rodapé (o motivo aparece ao passar o mouse).
+- **Fazer de uma vez** — quando dois ou mais clientes têm um passo de um clique pronto (anexar no quadro interno, gerar
+  o pacote), o topo mostra "Fazer N de uma vez": roda um cliente depois do outro (dá para só simular todos, e parar
+  depois do atual). Entregar na CVM e enviar e-mail nunca entram no lote.
 - **Painel lateral** (clique no cliente) — o passo a passo na vertical, com o botão de cada etapa, e o que conferir
   **agrupado pelo que fazer**: "Na pasta errada" (é de outro cliente nosso), "Não são deste cliente na CVM",
-  "Cancelados na CVM", "Faltando no Monday", "PDF repetido", "Sem CNPJ no nome" — cada um com uma frase de instrução,
-  o fundo, o CNPJ (clique copia) e o arquivo. Pastas, Monday, histórico e simulações ficam em "Mais informações".
+  "Cancelados na CVM", "Faltando no Monday", "CNPJ de outro fundo no nome", "PDF repetido", "Sem CNPJ no nome",
+  "No Monday, mas de outro administrador na CVM" — cada um com uma frase de instrução, o fundo, o CNPJ (clique copia) e
+  o arquivo. Em "Para saber", sem contar como pendência: relatórios fora da pasta certa (o que o botão *Copiar* vai
+  fazer) e fundos do Monday ainda sem relatório. Pastas, Monday, histórico e simulações ficam em "Mais informações".
 - **Confirmação** — um botão principal e "Só simular" ao lado; limite, filtro e modo ficam em "Mais opções". Anexar
   no quadro interno e gerar o pacote (substituíveis) confirmam com um clique; entregar na CVM e enviar e-mail (sem
   volta) pedem para digitar `ENVIAR`.
@@ -139,6 +145,40 @@ no Monday aparece só como aviso.
 npm run cli -- conferir            # todas as administradoras: o que não pode ser publicado e por quê
 npm run cli -- conferir AZUMI
 ```
+
+## Conferência Monday × pasta (tem relatório para cada fundo?)
+
+Todo fundo que o quadro interno lista para o cliente (grupo do trimestre, coluna "Cliente") precisa de um relatório
+onde o app lê — Publicados, pasta de envio ou de relatórios. A etapa **Relatórios** do painel mostra quantos têm e,
+para os que faltam:
+
+- **achado em outra pasta** (rascunho revisado, subpasta esquecida, raiz): o app procura pelo CNPJ nas pastas de
+  relatórios do cliente — a pasta "de relatórios" acima de cada pasta configurada (ex.: `ID\_Relatórios CVM`) e as de
+  `pastas.busca` — e oferece **Copiar**: para Publicados quando já há protocolo (entregue na CVM), senão para a pasta
+  de envio. Copia, não move; nunca sobrescreve; pastas de protocolos e de versões antigas (`_substituídos`) ficam fora;
+- **de outro administrador na CVM** (transferido, item no cliente errado): não é cobrado; o painel sugere mover o item
+  para "Pré-Operacional/Transferidos/Encerrados";
+- **sem relatório em lugar nenhum**: aparece só para saber (o relatório ainda não foi feito). O pacote não é sugerido
+  enquanto faltar relatório de algum fundo do Monday.
+
+O CNPJ do Monday é conferido pelos dígitos verificadores; se a coluna de dígitos estiver errada (ou sem o zero da
+frente), vale a coluna formatada (`colunaCnpjAlternativa`).
+
+```powershell
+npm run cli -- cobertura            # todas: fundos do Monday sem relatório e onde o PDF foi achado
+npm run cli -- cobertura LIMINE --copiar
+```
+
+## Pastas na configuração
+
+- **Curinga** no último trecho: `"PLANNER\Relatórios CVM\PARTE *"` lê todas as `PARTE N` que existirem (pasta nova
+  entra sozinha).
+- **`revisoes`**: versões refeitas depois do envio (ex.: `"PLANNER\Relatórios CVM\CONCLUIDOS *"`) substituem a da
+  origem com o mesmo CNPJ.
+- **`busca`**: onde mais procurar relatórios que faltam (ex.: `"LIMINE\_DRAFT\REVISADOS"`).
+- PDF sem CNPJ que não parece relatório (boleto, escritura…) é ignorado; o mesmo relatório gerado duas vezes (nome igual
+  com `_1` ou ` (2)` no fim, mesmo tamanho) conta uma vez só. Dois PDFs diferentes para o mesmo CNPJ continuam travando
+  — e, se o nome de um deles não bate com o fundo daquele CNPJ na CVM, o painel aponta que o CNPJ do nome está trocado.
 
 ## Uso (linha de comando)
 
@@ -217,6 +257,11 @@ salva esse protocolo oficial em PDF direto na pasta de protocolos (ex.: `0.Proto
 O painel mostra "X de Y publicados com protocolo" por administradora.
 
 ## Salvaguardas
+
+- **Senha do Fundos.NET recusada não é tentada de novo** (a conta é compartilhada; tentativas erradas seguidas podem
+  bloqueá-la). A recusa fica guardada pela credencial — em `data/` no computador — e trocar a senha na configuração
+  libera na hora. O painel mostra "Senha do Fundos.NET recusada" no cliente; o diagnóstico só testa de novo com
+  `/api/diagnostico?testarFnet=1`.
 
 - Antes de enviar, o nome do fundo no arquivo é comparado com o nome que o Fundos.NET tem para o CNPJ; se não houver
   nenhuma palavra em comum, **o envio daquele PDF é bloqueado** (evita entregar o relatório no fundo errado por CNPJ trocado).

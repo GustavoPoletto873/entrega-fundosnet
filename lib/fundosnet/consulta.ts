@@ -1,9 +1,14 @@
-import { listarPdfs } from "../arquivos"
-import { resolverPasta, type Config } from "../config"
+import { arquivosDaAdministradora } from "../arquivos"
+import type { Config } from "../config"
 import { loadSecrets, type Credencial } from "../secrets"
 import { FNET_BASE, SessaoExpirada, acharEntrega, lerResposta, paramsBusca, soDigitos, type Entrega } from "./comum"
 import { emSegundoPlano, rodandoEmSegundoPlano } from "../segundo-plano"
 import { createHash } from "node:crypto"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { DATA_DIR } from "../config"
+import { naVercel } from "../rede"
 
 /**
  * Consulta "Documentos Enviados" por HTTP puro (sem navegador): login com cookie e POST no mesmo endpoint
@@ -52,8 +57,27 @@ class SessaoHttp {
  * trocar a senha na configuração libera na hora; o diagnóstico pode forçar um novo teste.
  */
 const gRec = globalThis as unknown as { __loginFnetRecusado?: Map<string, { quando: number; erro: string }> }
-const recusados = (gRec.__loginFnetRecusado ??= new Map())
+// também em disco: reiniciar o app (ou cair numa instância nova) não gasta outra tentativa com a mesma senha
+const arquivoRecusas = () => path.join(/*turbopackIgnore: true*/ naVercel() ? path.join(os.tmpdir(), "entrega-cvm") : DATA_DIR, "fnet-senhas-recusadas.json")
+const recusados = (gRec.__loginFnetRecusado ??= lerRecusas())
 const chaveCredencial = (c: Credencial) => createHash("sha256").update(`${c.user}|${c.pass}`).digest("hex")
+
+function lerRecusas(): Map<string, { quando: number; erro: string }> {
+  try {
+    return new Map(Object.entries(JSON.parse(fs.readFileSync(arquivoRecusas(), "utf8"))))
+  } catch {
+    return new Map()
+  }
+}
+
+function gravarRecusas() {
+  try {
+    fs.mkdirSync(path.dirname(arquivoRecusas()), { recursive: true })
+    fs.writeFileSync(arquivoRecusas(), JSON.stringify(Object.fromEntries(recusados)))
+  } catch {
+    // só um atalho: sem disco, a recusa vale enquanto o processo viver
+  }
+}
 
 /** A credencial já foi recusada pelo Fundos.NET (e por isso não é tentada de novo)? */
 export function loginRecusado(cred: Credencial | undefined): { quando: string; erro: string } | null {
@@ -85,6 +109,7 @@ export class ConsultaFnet {
     if (/\/login\b/.test(new URL(urlFinal).pathname)) {
       const erro = "Senha do Fundos.NET recusada (foi alterada?)"
       recusados.set(chave, { quando: Date.now(), erro })
+      gravarRecusas()
       throw new Error(erro)
     }
     // troca a sessão; consultas em andamento na anterior terminam normalmente
@@ -101,7 +126,7 @@ export class ConsultaFnet {
 
   /** Só testa o login (diagnóstico). `forcar` tenta de novo mesmo se esta senha já foi recusada. */
   async testarLogin(forcar = false) {
-    if (forcar) recusados.delete(chaveCredencial(this.cred))
+    if (forcar && recusados.delete(chaveCredencial(this.cred))) gravarRecusas()
     this.logado = null
     await this.garantirLogin()
   }
@@ -200,7 +225,7 @@ export function situacaoFundosnet(cfg: Config, admId: string): SituacaoFnet {
     estados.set(chave, est)
   }
   const tarefa = `fundosnet|${chave}`
-  const arquivos = adm.pastas.origem.flatMap((p) => listarPdfs(resolverPasta(cfg, p))).filter((a) => a.cnpj)
+  const arquivos = arquivosDaAdministradora(cfg, adm).filter((a) => a.cnpj)
   const agora = Date.now()
   const aConferir = arquivos.filter((a) => !est.confirmadas.has(a.cnpj!) && agora - (est.semEntrega.get(a.cnpj!) ?? 0) > RECHECAR_MS)
 

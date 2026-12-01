@@ -13,6 +13,7 @@ import {
   CircleDotIcon,
   CopyIcon,
   FolderIcon,
+  InfoIcon,
   Loader2Icon,
   LockIcon,
   MinusIcon,
@@ -34,6 +35,8 @@ import { useTema } from "./tema/use-tema"
 import { CamadasAdm, MarcaAdm, estiloCartaoAdm } from "./tema/personalizar"
 import { CartaoDrive, PilulaDrive } from "./nuvem/cartao-drive"
 import { TIPOS_NUVEM, iniciarExecucaoNuvem } from "./nuvem/runner"
+import { driveAtual } from "./nuvem/drive"
+import { DialogoLote, FilaAtiva, passosDoLote, useFila } from "./lote"
 import { StatusJobBadge } from "./status-badge"
 import { TIPO_ROTULO, formatarQuando, haQuanto, resumoContagem, rotuloModo } from "./rotulos"
 import {
@@ -85,13 +88,48 @@ export function PainelCliente() {
   }
 
   // a confirmação abre por cima da página (o painel lateral fecha antes, para não empilhar duas janelas)
+  /** Copia para a pasta certa os relatórios que a conferência Monday × pasta achou em outro lugar (nunca sobrescreve). */
+  async function copiarRelatorios(adm: AdmPainel) {
+    const achados = (adm.cobertura?.faltando ?? []).filter((f) => f.situacao === "achado" && f.origem && f.destino)
+    if (!achados.length) return
+    const aviso = toast.loading(`Copiando ${achados.length} relatório(s)…`)
+    try {
+      let copiados = 0
+      if (painel?.nuvem) {
+        // publicado: o servidor não enxerga o Drive — o navegador copia
+        const drive = driveAtual()
+        const igual = (a: string, b: string) => a.normalize("NFC").toLowerCase() === b.normalize("NFC").toLowerCase()
+        for (const f of achados) {
+          const nome = f.origem!.split("/").pop()!
+          if ((await drive.listarArquivos(f.destino!)).some((x) => igual(x, nome))) continue
+          await drive.gravar(f.destino!, nome, await drive.ler(f.origem!))
+          copiados++
+        }
+      } else {
+        const r = await fetch("/api/arquivos/copiar", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ adm: adm.id }) })
+        const j = await r.json()
+        if (!r.ok) throw new Error(j.erro || `HTTP ${r.status}`)
+        copiados = j.copiados
+      }
+      toast.success(copiados ? `${copiados} relatório(s) copiado(s) para a pasta certa` : "Nada a copiar: já estavam lá", { id: aviso })
+      recarregar("?forcar=1")
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e), { id: aviso })
+    }
+  }
+
+  // "fazer tudo de uma vez": os passos de um clique de todos os clientes, em sequência
+  const fila = useFila()
+  const [loteAberto, setLoteAberto] = React.useState(false)
+  const lote = React.useMemo(() => (painel ? passosDoLote(painel) : []), [painel])
+
   const executar = (adm: AdmPainel, c: Pick<Comando, "canal" | "modo">) => {
     fechar()
     setAlvo({ adm, tipo: c.canal, modoInicial: c.modo })
   }
 
   const grupos = React.useMemo(() => {
-    const g = { atencao: [] as AdmPainel[], emDia: [] as AdmPainel[], parado: [] as AdmPainel[] }
+    const g = { atencao: [] as AdmPainel[], emDia: [] as AdmPainel[], aguardando: [] as AdmPainel[], parado: [] as AdmPainel[] }
     if (painel) {
       for (const a of painel.administradoras) g[grupoDe(a, painel)].push(a)
       // sort estável: dentro da mesma prioridade, a ordem da configuração
@@ -108,7 +146,11 @@ export function PainelCliente() {
         onAtualizar={() => recarregar("?forcar=1")}
         drive={painel?.nuvem ? <PilulaDrive estado={drive} raiz={painel.trimestre.pastaBase} onMudou={() => recarregar()} /> : null}
         driveOk={!painel?.nuvem || drive.tipo === "conectado"}
+        lote={fila.rodando ? 0 : lote.length}
+        onLote={() => setLoteAberto(true)}
       />
+
+      <FilaAtiva />
 
       {erro && <Aviso tom="erro">Não foi possível carregar o painel: {erro}</Aviso>}
       {painel?.nuvem && drive.tipo !== "conectado" && <CartaoDrive estado={drive} raiz={painel.trimestre.pastaBase} onConectou={() => recarregar()} />}
@@ -126,7 +168,7 @@ export function PainelCliente() {
         <>
           <section className="grid gap-2.5" aria-label="Precisa de você">
             {grupos.atencao.length ? (
-              grupos.atencao.map((a) => <LinhaAdm key={a.id} adm={a} painel={painel} onAbrir={() => abrir(a.id)} onExecutar={(c) => executar(a, c)} />)
+              grupos.atencao.map((a) => <LinhaAdm key={a.id} adm={a} painel={painel} onAbrir={() => abrir(a.id)} onExecutar={(c) => executar(a, c)} onCopiar={() => copiarRelatorios(a)} />)
             ) : (
               <div className="cartao flex items-center gap-3 rounded-xl border border-ok/30 px-5 py-6 text-sm">
                 <CheckCircle2Icon className="size-5 text-ok" aria-hidden />
@@ -135,12 +177,13 @@ export function PainelCliente() {
             )}
           </section>
 
-          {(grupos.emDia.length > 0 || grupos.parado.length > 0) && (
-            <section className="grid gap-3 border-t border-border/60 pt-5 text-sm sm:grid-cols-2">
+          {(grupos.emDia.length > 0 || grupos.aguardando.length > 0 || grupos.parado.length > 0) && (
+            <section className="grid gap-5 border-t border-border/60 pt-5 text-sm sm:grid-cols-3">
               {grupos.emDia.length > 0 && (
                 <ListaCurta titulo="Em dia" adms={grupos.emDia} ok onAbrir={abrir} />
               )}
-              {grupos.parado.length > 0 && <ListaCurta titulo="Sem relatórios neste trimestre" adms={grupos.parado} onAbrir={abrir} />}
+              {grupos.aguardando.length > 0 && <ListaCurta titulo="Aguardando" adms={grupos.aguardando} onAbrir={abrir} painel={painel} />}
+              {grupos.parado.length > 0 && <ListaCurta titulo="Sem relatórios ainda" adms={grupos.parado} onAbrir={abrir} painel={painel} />}
             </section>
           )}
         </>
@@ -153,8 +196,10 @@ export function PainelCliente() {
         onClose={fechar}
         onExecutar={executar}
         onSimular={(adm, t) => (fechar(), simular(adm, t))}
+        onCopiar={copiarRelatorios}
       />
       <ExecutarDialog alvo={alvo} painel={painel} onClose={() => setAlvo(null)} />
+      {painel && <DialogoLote passos={lote} painel={painel} aberto={loteAberto} onClose={() => setLoteAberto(false)} onTerminou={() => recarregar("?forcar=1")} />}
     </div>
   )
 }
@@ -167,12 +212,17 @@ function Cabecalho({
   onAtualizar,
   drive,
   driveOk,
+  lote,
+  onLote,
 }: {
   painel: Painel | null
   carregando: boolean
   onAtualizar: () => void
   drive: React.ReactNode
   driveOk: boolean
+  /** quantos passos de um clique dá para rodar juntos (0 = esconde o botão) */
+  lote: number
+  onLote: () => void
 }) {
   const r = painel ? resumoGeral(painel) : null
   const atencao = painel ? painel.administradoras.filter((a) => grupoDe(a, painel) === "atencao") : []
@@ -235,6 +285,12 @@ function Cabecalho({
                 <PlayIcon className="size-3.5 text-info" aria-hidden />
                 {r.passos} {r.passos === 1 ? "passo pronto" : "passos prontos"} para rodar
               </span>
+            )}
+            {lote >= 2 && (
+              <Button size="xs" onClick={onLote} className="gap-1">
+                <PlayIcon className="size-3" />
+                Fazer {lote} de uma vez
+              </Button>
             )}
             {r.conferir > 0 && (
               <span className="flex items-center gap-1.5">
@@ -300,7 +356,19 @@ function Conexoes({ painel, drive, driveOk }: { painel: Painel; drive: React.Rea
 
 /* ── linha de administradora ───────────────────────────────────────── */
 
-function LinhaAdm({ adm, painel, onAbrir, onExecutar }: { adm: AdmPainel; painel: Painel; onAbrir: () => void; onExecutar: (c: Comando) => void }) {
+function LinhaAdm({
+  adm,
+  painel,
+  onAbrir,
+  onExecutar,
+  onCopiar,
+}: {
+  adm: AdmPainel
+  painel: Painel
+  onAbrir: () => void
+  onExecutar: (c: Comando) => void
+  onCopiar: () => void
+}) {
   const cor = useTema().adms[adm.id]
   const passo = proximoPasso(adm, painel)
   const conferir = contarProblemas(adm)
@@ -343,7 +411,7 @@ function LinhaAdm({ adm, painel, onAbrir, onExecutar }: { adm: AdmPainel; painel
               {conferir} para conferir
             </button>
           )}
-          <BotaoPasso passo={passo} onExecutar={onExecutar} />
+          <BotaoPasso passo={passo} onExecutar={onExecutar} onCopiar={onCopiar} />
           <Button variant="ghost" size="icon-sm" onClick={onAbrir} title="Abrir detalhes" className="text-muted-foreground">
             <ChevronRightIcon />
             <span className="sr-only">Abrir detalhes de {adm.nome}</span>
@@ -384,8 +452,15 @@ function MiniEtapas({ etapas }: { etapas: Etapa[] }) {
   )
 }
 
-function BotaoPasso({ passo, onExecutar, className }: { passo: Passo; onExecutar: (c: Comando) => void; className?: string }) {
+function BotaoPasso({ passo, onExecutar, onCopiar, className }: { passo: Passo; onExecutar: (c: Comando) => void; onCopiar: () => void; className?: string }) {
   switch (passo.tipo) {
+    case "copiar":
+      return (
+        <Button size="sm" className={cn("min-w-36 justify-center", className)} onClick={onCopiar} title={passo.frase}>
+          <CopyIcon />
+          {passo.rotulo}
+        </Button>
+      )
     case "executar":
       return (
         <Button size="sm" className={cn("min-w-36 justify-center", className)} onClick={() => onExecutar(passo)}>
@@ -431,7 +506,7 @@ function BotaoPasso({ passo, onExecutar, className }: { passo: Passo; onExecutar
   }
 }
 
-function ListaCurta({ titulo, adms, ok, onAbrir }: { titulo: string; adms: AdmPainel[]; ok?: boolean; onAbrir: (id: string) => void }) {
+function ListaCurta({ titulo, adms, ok, onAbrir, painel }: { titulo: string; adms: AdmPainel[]; ok?: boolean; onAbrir: (id: string) => void; painel?: Painel }) {
   const tema = useTema()
   return (
     <div className="grid content-start gap-2">
@@ -442,6 +517,8 @@ function ListaCurta({ titulo, adms, ok, onAbrir }: { titulo: string; adms: AdmPa
             <button
               type="button"
               onClick={() => onAbrir(a.id)}
+              // o motivo (ex.: "Pacote EXT: espera 5 relatórios do Monday") ao passar o mouse
+              title={painel ? proximoPasso(a, painel).frase : undefined}
               className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border px-3 text-xs text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground"
             >
               {ok ? <CheckIcon className="size-3.5 text-ok" aria-hidden /> : <MarcaAdm cor={tema.adms[a.id]} />}
@@ -463,6 +540,7 @@ function PainelAdm({
   onClose,
   onExecutar,
   onSimular,
+  onCopiar,
 }: {
   id: string | null
   aberto: boolean
@@ -470,11 +548,12 @@ function PainelAdm({
   onClose: () => void
   onExecutar: (adm: AdmPainel, c: Pick<Comando, "canal" | "modo">) => void
   onSimular: (adm: AdmPainel, t: TipoExecucao) => void
+  onCopiar: (adm: AdmPainel) => void
 }) {
   const adm = painel?.administradoras.find((a) => a.id === id) ?? null
   return (
     <Sheet open={aberto && !!adm} onOpenChange={(v) => !v && onClose()}>
-      {adm && painel && <ConteudoAdm adm={adm} painel={painel} onExecutar={(c) => onExecutar(adm, c)} onSimular={(t) => onSimular(adm, t)} />}
+      {adm && painel && <ConteudoAdm adm={adm} painel={painel} onExecutar={(c) => onExecutar(adm, c)} onSimular={(t) => onSimular(adm, t)} onCopiar={() => onCopiar(adm)} />}
     </Sheet>
   )
 }
@@ -484,16 +563,21 @@ function ConteudoAdm({
   painel,
   onExecutar,
   onSimular,
+  onCopiar,
 }: {
   adm: AdmPainel
   painel: Painel
   onExecutar: (c: Pick<Comando, "canal" | "modo">) => void
   onSimular: (t: TipoExecucao) => void
+  onCopiar: () => void
 }) {
   const cor = useTema().adms[adm.id]
   const etapas = etapasDe(adm, painel)
   const passo = proximoPasso(adm, painel)
-  const grupos = problemasDe(adm)
+  const todos = problemasDe(adm)
+  // "info" (ex.: fundo ainda sem relatório) aparece à parte e não conta como "para conferir"
+  const grupos = todos.filter((g) => g.tom !== "info")
+  const informativos = todos.filter((g) => g.tom === "info")
   const n = grupos.reduce((s, g) => s + g.itens.length, 0)
   const temDivergencia = grupos.some((g) => g.tom === "erro")
 
@@ -505,9 +589,9 @@ function ConteudoAdm({
           {adm.nome}
         </SheetTitle>
         <SheetDescription className="text-[13px]">{passo.tipo === "nada" && n ? `${n} ${n === 1 ? "item" : "itens"} para conferir antes de seguir` : passo.frase}</SheetDescription>
-        {(passo.tipo === "executar" || passo.tipo === "ver" || passo.tipo === "manual") && (
+        {(passo.tipo === "executar" || passo.tipo === "ver" || passo.tipo === "manual" || passo.tipo === "copiar") && (
           <div className="pt-3">
-            <BotaoPasso passo={passo} onExecutar={onExecutar} className="w-full sm:w-auto" />
+            <BotaoPasso passo={passo} onExecutar={onExecutar} onCopiar={onCopiar} className="w-full sm:w-auto" />
           </div>
         )}
       </SheetHeader>
@@ -521,8 +605,9 @@ function ConteudoAdm({
                 e={e}
                 ultima={i === etapas.length - 1}
                 // o botão do topo já faz o próximo passo: não repete na etapa
-                repetido={passo.tipo === "executar" && e.comando?.canal === passo.canal && e.comando.modo === passo.modo}
+                repetido={(passo.tipo === "executar" && e.comando?.canal === passo.canal && e.comando.modo === passo.modo) || (passo.tipo === "copiar" && !!e.copiar)}
                 onComando={onExecutar}
+                onCopiar={onCopiar}
               />
             ))}
           </ol>
@@ -540,6 +625,14 @@ function ConteudoAdm({
                 Está certo assim? Na hora de executar dá para liberar o fundo só daquela vez.
               </p>
             )}
+          </Bloco>
+        )}
+
+        {informativos.length > 0 && (
+          <Bloco titulo="Para saber">
+            {informativos.map((g) => (
+              <CaixaProblema key={g.id} g={g} />
+            ))}
           </Bloco>
         )}
 
@@ -576,7 +669,19 @@ const ESTADO: Record<EstadoEtapa, { icone: React.ElementType; cor: string; anel:
 }
 
 /** Uma etapa na vertical: bolinha de estado, o que falta numa frase e o botão que resolve (se houver). */
-function LinhaEtapa({ e, ultima, repetido, onComando }: { e: Etapa; ultima: boolean; repetido: boolean; onComando: (c: Comando) => void }) {
+function LinhaEtapa({
+  e,
+  ultima,
+  repetido,
+  onComando,
+  onCopiar,
+}: {
+  e: Etapa
+  ultima: boolean
+  repetido: boolean
+  onComando: (c: Comando) => void
+  onCopiar: () => void
+}) {
   const s = ESTADO[e.estado]
   const Icone = s.icone
   return (
@@ -596,6 +701,11 @@ function LinhaEtapa({ e, ultima, repetido, onComando }: { e: Etapa; ultima: bool
         {e.medidor && e.medidor.total > 0 && <Medidor {...e.medidor} />}
       </span>
       <span className="pt-0.5">
+        {e.copiar && !repetido && (
+          <Button size="sm" variant="outline" onClick={onCopiar}>
+            Copiar
+          </Button>
+        )}
         {e.comando && !repetido && (
           <Button size="sm" variant="outline" onClick={() => onComando(e.comando!)}>
             {e.comando.rotulo}
@@ -623,15 +733,27 @@ function Medidor({ valor, total }: { valor: number; total: number }) {
 
 const VISIVEIS = 5
 
+const TOM_CAIXA: Record<GrupoProblema["tom"], { borda: string; fundo: string; texto: string }> = {
+  erro: { borda: "border-erro/30", fundo: "bg-erro/5", texto: "text-erro" },
+  aviso: { borda: "border-aviso/30", fundo: "bg-aviso/5", texto: "text-aviso" },
+  info: { borda: "border-border", fundo: "bg-muted/30", texto: "text-foreground/80" },
+}
+
 /** Um tipo de problema: o que fazer numa frase e os itens (fundo + porquê), com os arquivos para achar na pasta. */
 function CaixaProblema({ g }: { g: GrupoProblema }) {
   const [todos, setTodos] = React.useState(false)
   const itens = todos ? g.itens : g.itens.slice(0, VISIVEIS)
   return (
-    <section className={cn("overflow-hidden rounded-lg border", g.tom === "erro" ? "border-erro/30" : "border-aviso/30")}>
-      <header className={cn("grid gap-0.5 px-3 py-2.5", g.tom === "erro" ? "bg-erro/5" : "bg-aviso/5")}>
-        <h4 className={cn("flex items-center gap-2 text-[13px] font-medium", g.tom === "erro" ? "text-erro" : "text-aviso")}>
-          {g.tom === "erro" ? <ShieldAlertIcon className="size-3.5 shrink-0" aria-hidden /> : <TriangleAlertIcon className="size-3.5 shrink-0" aria-hidden />}
+    <section className={cn("overflow-hidden rounded-lg border", TOM_CAIXA[g.tom].borda)}>
+      <header className={cn("grid gap-0.5 px-3 py-2.5", TOM_CAIXA[g.tom].fundo)}>
+        <h4 className={cn("flex items-center gap-2 text-[13px] font-medium", TOM_CAIXA[g.tom].texto)}>
+          {g.tom === "erro" ? (
+            <ShieldAlertIcon className="size-3.5 shrink-0" aria-hidden />
+          ) : g.tom === "info" ? (
+            <InfoIcon className="size-3.5 shrink-0" aria-hidden />
+          ) : (
+            <TriangleAlertIcon className="size-3.5 shrink-0" aria-hidden />
+          )}
           {g.titulo}
           <span className="font-mono text-[11px] opacity-80">{g.itens.length}</span>
         </h4>

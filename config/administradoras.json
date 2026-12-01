@@ -26,6 +26,7 @@
       "boardId": 18383318194,
       "grupo": "3° TRIMESTRE 2026",
       "colunaCnpj": "text_mm133k0n",
+      "colunaCnpjAlternativa": "text_mkxtans5",
       "colunaCliente": "color_mky2r9sq",
       "colunaProtocolo": "file_mky8e4wq",
       "colunaRelatorio": "file_mm92e7qy"
@@ -65,6 +66,7 @@
       "pastas": {
         "raiz": "LIMINE",
         "origem": ["LIMINE\\_CVM"],
+        "busca": ["LIMINE\\_DRAFT\\REVISADOS"],
         "publicados": "LIMINE\\_CVM\\_publicados",
         "protocolos": "LIMINE\\_CVM\\_protocolos"
       }
@@ -99,13 +101,8 @@
       "monday": { "boardId": 18436310254 },
       "pastas": {
         "raiz": "PLANNER",
-        "origem": [
-          "PLANNER\\Relatórios CVM\\PARTE 1",
-          "PLANNER\\Relatórios CVM\\PARTE 2",
-          "PLANNER\\Relatórios CVM\\PARTE 3",
-          "PLANNER\\Relatórios CVM\\PARTE 4",
-          "PLANNER\\Relatórios CVM\\Sem movimentação"
-        ]
+        "origem": ["PLANNER\\Relatórios CVM\\PARTE *", "PLANNER\\Relatórios CVM\\Sem movimentação"],
+        "revisoes": ["PLANNER\\Relatórios CVM\\CONCLUIDOS *"]
       },
       "email": {
         "para": ["acmsilva@planner.com.br", "rbmenezes@planner.com.br", "auditorialastro@planner.com.br", "ejsilva@planner.com.br"],

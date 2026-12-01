@@ -1,5 +1,5 @@
-import { listarPdfs } from "./arquivos"
-import { resolverPasta, type AdministradoraCfg, type Config } from "./config"
+import { arquivosDaAdministradora, listarRelatorios, nixDaAdministradora } from "./arquivos"
+import type { AdministradoraCfg, Config } from "./config"
 import { cadastroCvm, cadastroCvmAgora, nomeCurtoCvm, type CadastroCvm, type RegistroCvm } from "./cvm"
 import { formatarCnpj } from "./fundosnet/comum"
 import { clientesInternoAgora, clientesInternoEmCache } from "./interno"
@@ -223,9 +223,9 @@ export function situacaoCvm(): SituacaoCvm {
 
 /** PDFs que a administradora publica: os a enviar/empacotar, os já publicados (quem entrega na CVM) e os NIX do pacote. */
 function arquivosParaConferir(cfg: Config, adm: AdministradoraCfg) {
-  const origem = adm.pastas.origem.flatMap((p) => listarPdfs(resolverPasta(cfg, p))).filter((a) => !/^NIX[_\s-]/i.test(a.nome))
-  const publicados = adm.canais.includes("fundosnet") && adm.pastas.publicados ? listarPdfs(resolverPasta(cfg, adm.pastas.publicados)) : []
-  const nix = adm.canais.includes("pacote") ? (adm.pastas.nix ?? []).flatMap((p) => listarPdfs(resolverPasta(cfg, p))) : []
+  const origem = arquivosDaAdministradora(cfg, adm).filter((a) => !/^NIX[_\s-]/i.test(a.nome))
+  const publicados = adm.canais.includes("fundosnet") && adm.pastas.publicados ? listarRelatorios(cfg, [adm.pastas.publicados]) : []
+  const nix = adm.canais.includes("pacote") ? nixDaAdministradora(cfg, adm) : []
   return [
     ...origem.map((a) => ({ a, onde: "origem" as const })),
     ...publicados.map((a) => ({ a, onde: "publicados" as const })),
