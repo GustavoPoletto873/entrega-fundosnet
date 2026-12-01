@@ -262,12 +262,14 @@ export function proximoPasso(adm: AdmPainel, painel: Painel): Passo {
 
   if (adm.canais.includes("fundosnet")) {
     const pend = enviaveis(adm)
-    // senha recusada: enviar ou organizar falharia (e insistir pode bloquear a conta compartilhada)
-    if (adm.senhaRecusada && (pend > 0 || aOrganizar(adm) > 0))
+    // senha recusada: enviar ou organizar falharia (e insistir pode bloquear a conta compartilhada). Copiar para a
+    // pasta de envio também espera: com PDF a enviar, o painel passaria a consultar o Fundos.NET com a senha errada
+    const aEnviar = pend + cobertura(adm).achados.filter((a) => a.para === "envio").length
+    if (adm.senhaRecusada && (aEnviar > 0 || aOrganizar(adm) > 0))
       return {
         tipo: "manual",
         rotulo: "Senha do Fundos.NET",
-        frase: `Senha do Fundos.NET recusada — atualize para ${pend ? `enviar ${plural(pend, "relatório", "relatórios")}` : "organizar"}`,
+        frase: `Senha do Fundos.NET recusada — atualize para ${aEnviar ? `enviar ${plural(aEnviar, "relatório", "relatórios")}` : "organizar"}`,
       }
   }
 
