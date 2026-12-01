@@ -15,7 +15,7 @@ import { MondayClient, PREFIXO_PACOTE, invalidarStatusMonday, nomesDeArquivos } 
 import { conferirProtocolos, nomesConferem } from "./protocolos"
 import { criarZipComNomes } from "./zip"
 import { formatarCnpj } from "./fundosnet/comum"
-import { nomeBase } from "./vfs"
+import { nomeBase, relativoAoTrimestre } from "./vfs"
 import { conferidorFresco, textoVeredicto, type Conferidor } from "./conferencia"
 import { cadastroCvmAgora } from "./cvm"
 
@@ -47,6 +47,8 @@ export type ConteudoPacote = {
     tipo: "SEM_CNPJ" | "DUPLICADO" | "SEM_PROTOCOLO" | "DIVERGENTE"
     /** PDF repetido cujo nome não bate com o fundo deste CNPJ na CVM: provavelmente o CNPJ do nome está errado */
     cnpjDeOutro?: string
+    /** caminho completo do PDF (para o painel oferecer "Mover") */
+    origem?: string
   }[]
 }
 
@@ -60,7 +62,7 @@ function verificar(lista: ArquivoCvm[], rotulo: string, c: ConteudoPacote, nomeN
   const porCnpj = new Map<string, ArquivoCvm[]>()
   for (const a of lista) {
     if (!a.cnpj) {
-      c.problemas.push({ arquivo: a.nome, fundo: a.fundo, cnpj: null, tipo: "SEM_CNPJ", detalhe: `${rotulo}: nome sem CNPJ — não dá para padronizar` })
+      c.problemas.push({ arquivo: a.nome, fundo: a.fundo, cnpj: null, tipo: "SEM_CNPJ", detalhe: `${rotulo}: nome sem CNPJ — não dá para padronizar`, origem: a.arquivo })
       continue
     }
     porCnpj.set(a.cnpj, [...(porCnpj.get(a.cnpj) ?? []), a])
@@ -79,6 +81,7 @@ function verificar(lista: ArquivoCvm[], rotulo: string, c: ConteudoPacote, nomeN
           cnpj,
           tipo: "DUPLICADO",
           cnpjDeOutro: trocado ? naCvm! : undefined,
+          origem: a.arquivo,
           detalhe: trocado
             ? `${rotulo}: "${a.fundo}" está com o CNPJ ${formatarCnpj(cnpj)}, que na CVM é de ${naCvm} — corrija o CNPJ no nome do arquivo`
             : `${rotulo}: ${arqs.length} PDFs para ${formatarCnpj(cnpj)} — deixe só o que foi entregue`,
@@ -129,7 +132,7 @@ export function montarConteudo(cfg: Config, adm: AdministradoraCfg, conf: Confer
   const aEnviar = usaFnet ? arquivosDaAdministradora(cfg, adm) : []
   // arquivo sem CNPJ na pasta de envio não tem como ser entregue: é pendência (renomear ou tirar da pasta)
   for (const a of aEnviar.filter((x) => !x.cnpj))
-    c.problemas.push({ arquivo: `${a.grupo}/${a.nome}`, fundo: a.fundo, cnpj: null, tipo: "SEM_CNPJ", detalhe: "Na pasta a enviar, mas sem CNPJ no nome — renomeie ou tire da pasta se não for relatório" })
+    c.problemas.push({ arquivo: `${a.grupo}/${a.nome}`, fundo: a.fundo, cnpj: null, tipo: "SEM_CNPJ", detalhe: "Na pasta a enviar, mas sem CNPJ no nome — renomeie ou tire da pasta se não for relatório", origem: a.arquivo })
   if (aEnviar.length)
     c.bloqueios.push(
       `${aEnviar.length} PDF(s) ainda na pasta a enviar${aEnviar.length <= 3 ? ` (${aEnviar.map((a) => a.fundo || a.nome).join(", ")})` : ""} — envie ou organize antes`
@@ -154,8 +157,8 @@ export type ResumoPacote = {
   pasta: string
   /** a conferência CVM × Monday ainda está carregando (o pacote espera por ela) */
   conferindo: boolean
-  /** problemas por arquivo (até 200) — o que alguém precisa resolver na pasta */
-  pendencias: ConteudoPacote["problemas"]
+  /** problemas por arquivo (até 200) — o que alguém precisa resolver na pasta; `caminho` relativo à pasta do trimestre */
+  pendencias: (Omit<ConteudoPacote["problemas"][number], "origem"> & { caminho?: string })[]
 }
 
 export function resumoPacote(cfg: Config, adm: AdministradoraCfg, conf: Conferidor | null = null): ResumoPacote {
@@ -168,7 +171,10 @@ export function resumoPacote(cfg: Config, adm: AdministradoraCfg, conf: Conferid
     protocolos: c.protocolos.length,
     pasta: pastaPacote(cfg, adm),
     // divergências CVM × Monday aparecem no painel pela conferência (com o motivo completo), não aqui
-    pendencias: c.problemas.filter((p) => p.tipo !== "DIVERGENTE").slice(0, 200),
+    pendencias: c.problemas
+      .filter((p) => p.tipo !== "DIVERGENTE")
+      .slice(0, 200)
+      .map(({ origem, ...p }) => ({ ...p, caminho: (origem && relativoAoTrimestre(origem, cfg.trimestre.pastaBase)) || undefined })),
     conferindo: conf?.estado === "carregando",
   }
 }

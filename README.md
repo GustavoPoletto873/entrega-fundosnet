@@ -69,6 +69,8 @@ reais), e a API só aceita pedidos da própria página.
   "No Monday, mas de outro administrador na CVM" — cada um com uma frase de instrução, o fundo, o CNPJ (clique copia) e
   o arquivo. Em "Para saber", sem contar como pendência: relatórios fora da pasta certa (o que o botão *Copiar* vai
   fazer) e fundos do Monday ainda sem relatório. Pastas, Monday, histórico e simulações ficam em "Mais informações".
+- **Mover** — quando o problema se resolve tirando o PDF de onde está, o item tem o botão *Mover* (e o grupo,
+  "Mover N"). Veja [Mover PDF para a pasta certa](#mover-pdf-para-a-pasta-certa).
 - **Confirmação** — um botão principal e "Só simular" ao lado; limite, filtro e modo ficam em "Mais opções". Anexar
   no quadro interno e gerar o pacote (substituíveis) confirmam com um clique; entregar na CVM e enviar e-mail (sem
   volta) pedem para digitar `ENVIAR`.
@@ -168,6 +170,30 @@ frente), vale a coluna formatada (`colunaCnpjAlternativa`).
 npm run cli -- cobertura            # todas: fundos do Monday sem relatório e onde o PDF foi achado
 npm run cli -- cobertura LIMINE --copiar
 ```
+
+## Mover PDF para a pasta certa
+
+No painel lateral, os itens que se resolvem mudando o PDF de pasta têm o botão **Mover**. A janela já vem com a opção
+indicada marcada, mostra cada arquivo com o destino (dá para desmarcar algum) e deixa escolher outra:
+
+| Onde aparece | Já vem marcado |
+|---|---|
+| **Na pasta errada** (pela CVM, é de outro cliente nosso) | **Pasta certa** do outro cliente: Publicados, se ele já entregou na CVM (protocolo na pasta ou no quadro interno); senão a pasta de envio/relatórios (o NIX vai para a pasta NIX dele). Se ele **já tem** relatório desse fundo, vem marcado *Tirar da entrega*, para não ficar com dois. |
+| Não são deste cliente na CVM · Cancelados na CVM · Sem CNPJ no nome | **Tirar da entrega**: subpasta `_fora da entrega` ao lado do arquivo |
+| PDF repetido | **Versão antiga**: subpasta `_substituídos` ao lado — nenhum arquivo vem marcado; você escolhe qual sai |
+| Relatório fora da pasta certa | **Pasta certa** (a mesma do *Copiar*; mover leva o próprio arquivo) |
+
+Em qualquer caso dá para escolher **Outra pasta**: qualquer pasta de relatórios configurada, de qualquer cliente
+(envio, Publicados, revisões, NIX). No "Mover N" do grupo, *Sugerido* manda cada um para onde o app indica para ele.
+
+- O app não lê as subpastas `_fora da entrega` e `_substituídos` (nem na conferência Monday × pasta): o PDF sai da
+  entrega sem ser apagado.
+- **Nunca sobrescreve**: se já houver arquivo com o mesmo nome no destino, aquele PDF fica onde está e o aviso diz por quê.
+- **Desfazer**: o aviso de pronto tem o botão *Desfazer* (volta o que foi movido). No computador cada lote fica
+  registrado em `data/movimentos.jsonl`.
+- No computador quem move é o servidor, e ele só aceita como destino as pastas configuradas ou as subpastas ao lado do
+  arquivo. No app publicado quem move é o navegador, pela pasta do trimestre conectada.
+- `npm run cli -- conferir` mostra a pasta certa de cada fundo "na pasta errada".
 
 ## Pastas na configuração
 
@@ -269,4 +295,5 @@ O painel mostra "X de Y publicados com protocolo" por administradora.
 - Antes de cada envio a ferramenta consulta *Documentos Enviados*; o próprio Fundos.NET também bloqueia uma segunda entrega
   da mesma data de referência — seguro mesmo com alguém enviando manualmente com a mesma conta ao mesmo tempo.
 - Depois de enviar, só marca `ENVIADO` se a entrega aparecer em *Documentos Enviados*.
-- PDFs nunca são sobrescritos ao mover; protocolos com nome repetido ganham sufixo `(2)`.
+- PDFs nunca são sobrescritos ao mover; protocolos com nome repetido ganham sufixo `(2)`. O botão *Mover* do painel
+  pula o arquivo se já houver um com o mesmo nome no destino.

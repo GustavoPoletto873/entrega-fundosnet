@@ -125,7 +125,10 @@ async function main() {
         const regra = adm.cvm ? `${adm.cvm.papel} ${adm.cvm.cnpjs.map(formatarCnpj).join("/")}` : "sem regra na CVM"
         console.log(`\n${adm.id.padEnd(9)} ${r.conferidos} fundo(s) conferido(s) — ${regra}${adm.clienteInterno ? ` · Cliente "${adm.clienteInterno}"` : ""}`)
         for (const d of r.divergentes)
-          console.log(`   ✗ ${formatarCnpj(d.cnpj)}  ${d.fundo}  [${d.pasta}]\n       ${d.motivos.join("\n       ")}${d.avisos.length ? `\n       ⚠ ${d.avisos.join(" · ")}` : ""}`)
+          console.log(
+            `   ✗ ${formatarCnpj(d.cnpj)}  ${d.fundo}  [${d.pasta}]\n       ${d.motivos.join("\n       ")}${d.avisos.length ? `\n       ⚠ ${d.avisos.join(" · ")}` : ""}` +
+              (d.destino ? `\n       → pasta certa: ${d.destino.caminho}${d.destino.aviso ? `  (⚠ ${d.destino.aviso})` : ""}` : "")
+          )
         for (const d of r.avisos) console.log(`   ⚠ ${formatarCnpj(d.cnpj)}  ${d.fundo}  [${d.pasta}] — ${d.avisos.join(" · ")}`)
         if (!r.divergentes.length && !r.avisos.length) console.log("   tudo confere")
       }

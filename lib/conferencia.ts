@@ -3,6 +3,8 @@ import type { AdministradoraCfg, Config } from "./config"
 import { cadastroCvm, cadastroCvmAgora, nomeCurtoCvm, type CadastroCvm, type RegistroCvm } from "./cvm"
 import { formatarCnpj } from "./fundosnet/comum"
 import { clientesInternoAgora, clientesInternoEmCache } from "./interno"
+import { pastaCerta, type DestinoSugerido } from "./mover"
+import { relativoAoTrimestre } from "./vfs"
 
 /*
  * Conferência CVM × Monday, antes de publicar (Fundos.NET, pacote do board EXT, e-mail):
@@ -30,6 +32,7 @@ export type Veredicto = {
   curto?: string
   /** quando o fundo é de outro cliente nosso: o nome dele (PDF na pasta errada) */
   dono?: string
+  donoId?: string
 }
 
 /**
@@ -86,6 +89,7 @@ export function conferirCnpj(cfg: Config, adm: AdministradoraCfg, cnpj: string, 
         )
         v.tipo = dono ? "pasta" : "outro"
         v.dono = dono?.nome
+        v.donoId = dono?.id
         v.curto = dono ? `É da ${dono.nome}` : `${regra.papel === "gestor" ? "Gestão" : "Administrado"}: ${v.cvm}`
       }
       if (CANCELADO(r)) v.avisos.push(`Cancelado na CVM em ${dataBr(r.desde)}, depois da data-base`)
@@ -199,6 +203,10 @@ export type DivergenciaPainel = {
   tipo?: TipoDivergencia
   curto?: string
   dono?: string
+  /** o PDF, relativo à pasta do trimestre (com "/") — para mover */
+  caminho: string
+  /** fundo de outro cliente nosso: a pasta certa dele (para o botão Mover) */
+  destino?: DestinoSugerido
 }
 
 export type ConferenciaPainel = {
@@ -255,7 +263,11 @@ export function conferirAdministradora(cfg: Config, adm: AdministradoraCfg, f: F
     if (!a.cnpj) continue
     const v = vistos.get(a.cnpj) ?? veredicto(a.cnpj)
     vistos.set(a.cnpj, v)
-    const d = { arquivo: a.nome, pasta: a.grupo, onde, fundo: a.fundo, cnpj: a.cnpj, motivos: v.motivos, avisos: v.avisos, tipo: v.tipo, curto: v.curto, dono: v.dono }
+    const caminho = relativoAoTrimestre(a.arquivo, cfg.trimestre.pastaBase) ?? a.arquivo
+    const d: DivergenciaPainel = { arquivo: a.nome, pasta: a.grupo, caminho, onde, fundo: a.fundo, cnpj: a.cnpj, motivos: v.motivos, avisos: v.avisos, tipo: v.tipo, curto: v.curto, dono: v.dono }
+    // PDF de outro cliente nosso: diz qual é a pasta certa dele
+    const dono = !v.ok && v.tipo === "pasta" && v.donoId ? cfg.administradoras.find((x) => x.id === v.donoId) : undefined
+    if (dono) d.destino = pastaCerta(cfg, dono, a.cnpj, onde === "nix") ?? undefined
     if (!v.ok) divergentes.push(d)
     else if (v.avisos.length) avisos.push(d)
   }

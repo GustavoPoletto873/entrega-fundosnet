@@ -24,8 +24,8 @@ export function pastasParaVarrer(cfg: Config): PastaParaVarrer[] {
   const add = (p: string | undefined, recursivo = false) => {
     if (!p) return
     // curinga ("PARTE *"): o navegador não sabe quais subpastas existem — varre a pasta de cima inteira
-    const curinga = /[\/][^\/]*\*[^\/]*$/.test(p)
-    const r = relativoAoTrimestre(resolverPasta(cfg, curinga ? p.replace(/[\/][^\/]*$/, "") : p), cfg.trimestre.pastaBase)
+    const curinga = /[\\/][^\\/]*\*[^\\/]*$/.test(p)
+    const r = relativoAoTrimestre(resolverPasta(cfg, curinga ? p.replace(/[\\/][^\\/]*$/, "") : p), cfg.trimestre.pastaBase)
     if (r !== null) mapa.set(r, (mapa.get(r) ?? false) || recursivo || curinga)
   }
   for (const a of cfg.administradoras) {

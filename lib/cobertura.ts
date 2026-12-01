@@ -34,8 +34,8 @@ export type CoberturaPainel = {
   faltando: FaltaCobertura[]
 }
 
-/** pastas que não são de relatório (protocolos, versões antigas) ficam fora da busca */
-const FORA_DA_BUSCA = /protocolo|substitu|lixo|backup/i
+/** pastas que não são de relatório (protocolos, versões antigas, o que foi tirado da entrega) ficam fora da busca */
+const FORA_DA_BUSCA = /protocolo|substitu|lixo|backup|fora da entrega/i
 
 /**
  * Onde procurar relatórios do cliente: `pastas.busca`, mais a pasta "de relatórios" acima de cada pasta

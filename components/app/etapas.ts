@@ -319,7 +319,29 @@ export type ItemProblema = {
   /** explicação completa (ao passar o mouse) */
   completo?: string
   nota?: string
+  /** o problema se resolve tirando o PDF de onde está: o botão "Mover" */
+  mover?: MoverItem
 }
+
+/** certa = a pasta certa de cada arquivo · fora/substituidos = subpasta ao lado do arquivo (o app não lê) */
+export type DestinoMover = "certa" | "fora" | "substituidos"
+
+export type ArquivoMover = {
+  /** relativo à pasta do trimestre, com "/" */
+  caminho: string
+  /** a pasta certa, quando o app sabe (fundo de outro cliente, relatório achado fora da pasta) */
+  certa?: { caminho: string; rotulo: string; aviso?: string; conflito?: boolean }
+}
+
+export type MoverItem = {
+  arquivos: ArquivoMover[]
+  /** a opção já marcada ao abrir */
+  padrao: DestinoMover
+  /** false = a pessoa escolhe quais (ex.: dois PDFs do mesmo fundo — só a versão antiga sai) */
+  marcados: boolean
+}
+
+export const SUBPASTA_MOVER: Record<Exclude<DestinoMover, "certa">, string> = { fora: "_fora da entrega", substituidos: "_substituídos" }
 
 export type GrupoProblema = {
   id: string
@@ -332,7 +354,7 @@ export type GrupoProblema = {
 }
 
 const DIVERGENCIA: Record<TipoDivergencia, { titulo: string; dica: (adm: AdmPainel) => string }> = {
-  pasta: { titulo: "Na pasta errada", dica: () => "Pela CVM, são de outro cliente nosso. Mova o PDF para a pasta certa." },
+  pasta: { titulo: "Na pasta errada", dica: () => "Pela CVM, são de outro cliente nosso. “Mover” leva o PDF para a pasta certa (ou a que você escolher)." },
   outro: {
     titulo: "Não são deste cliente na CVM",
     dica: (adm) => `A CVM mostra outro ${adm.conferencia?.regra?.split(" ")[0] ?? "administrador"}. Confira com o cliente; se não forem da ${adm.nome}, tire da pasta.`,
@@ -359,6 +381,17 @@ export function problemasDe(adm: AdmPainel): GrupoProblema[] {
     const d = ds[0]
     const tipo = d.tipo ?? "outro"
     const publicado = ds.some((x) => x.onde === "publicados")
+    // de outro cliente nosso: vai para a pasta dele (se ele já tem o relatório, este sobra: sai da entrega);
+    // cancelado / de quem não atendemos: sai da entrega. CNPJ inexistente e Monday se resolvem de outro jeito.
+    const comCaminho = ds.filter((x) => x.caminho)
+    const mover: MoverItem | undefined =
+      !comCaminho.length || (tipo !== "pasta" && tipo !== "outro" && tipo !== "cancelado")
+        ? undefined
+        : {
+            arquivos: comCaminho.map((x) => ({ caminho: x.caminho, certa: x.destino })),
+            padrao: tipo === "pasta" && comCaminho.some((x) => x.destino) && !comCaminho.some((x) => x.destino?.conflito) ? "certa" : "fora",
+            marcados: true,
+          }
     porTipo.set(tipo, [
       ...(porTipo.get(tipo) ?? []),
       {
@@ -369,6 +402,7 @@ export function problemasDe(adm: AdmPainel): GrupoProblema[] {
         arquivos: ds.map((x) => `${x.onde === "nix" ? "NIX · " : ""}${x.pasta}/${x.arquivo}`),
         completo: [...d.motivos, ...d.avisos.map((a) => `⚠ ${a}`)].join("\n"),
         nota: publicado ? "já enviado à CVM" : undefined,
+        mover,
       },
     ])
   }
@@ -413,6 +447,9 @@ export function problemasDe(adm: AdmPainel): GrupoProblema[] {
         detalhe: `${ps.length} PDFs`,
         cnpj: ps[0].cnpj ?? undefined,
         arquivos: ps.map((p) => p.arquivo),
+        mover: ps.some((p) => p.caminho)
+          ? { arquivos: ps.flatMap((p) => (p.caminho ? [{ caminho: p.caminho }] : [])), padrao: "substituidos" as const, marcados: false }
+          : undefined,
       })),
     })
   }
@@ -422,7 +459,7 @@ export function problemasDe(adm: AdmPainel): GrupoProblema[] {
     grupos.push({
       id: "fora-da-pasta",
       titulo: "Relatório fora da pasta certa",
-      dica: "Achados pelo CNPJ em outra pasta do cliente. “Copiar” leva uma cópia para o lugar certo (o original fica onde está).",
+      dica: "Achados pelo CNPJ em outra pasta do cliente. “Copiar” leva uma cópia para o lugar certo (o original fica onde está); “Mover” leva o próprio arquivo.",
       tom: "info",
       itens: achados.map((o) => ({
         chave: `achado-${o.cnpj}`,
@@ -430,6 +467,14 @@ export function problemasDe(adm: AdmPainel): GrupoProblema[] {
         detalhe: o.para === "publicados" ? "→ Publicados (já entregue na CVM)" : o.para === "envio" ? "→ pasta de envio (ainda não entregue)" : "→ pasta de relatórios",
         cnpj: o.cnpj,
         arquivos: o.origem ? [o.origem] : [],
+        mover:
+          o.origem && o.destino
+            ? {
+                arquivos: [{ caminho: o.origem, certa: { caminho: o.destino, rotulo: o.para === "publicados" ? "Publicados (já entregue na CVM)" : o.para === "envio" ? "Pasta de envio" : "Pasta de relatórios" } }],
+                padrao: "certa" as const,
+                marcados: true,
+              }
+            : undefined,
       })),
     })
   if (outros.length)
@@ -446,7 +491,12 @@ export function problemasDe(adm: AdmPainel): GrupoProblema[] {
       titulo: "Sem CNPJ no nome",
       dica: "Renomeie com o CNPJ do fundo (14 dígitos) ou tire da pasta, se não for relatório.",
       tom: "aviso",
-      itens: semCnpj.map((p) => ({ chave: p.arquivo, titulo: p.fundo || p.arquivo, arquivos: [p.arquivo] })),
+      itens: semCnpj.map((p) => ({
+        chave: p.arquivo,
+        titulo: p.fundo || p.arquivo,
+        arquivos: [p.arquivo],
+        mover: p.caminho ? { arquivos: [{ caminho: p.caminho }], padrao: "fora" as const, marcados: true } : undefined,
+      })),
     })
   if (sem.length)
     grupos.push({

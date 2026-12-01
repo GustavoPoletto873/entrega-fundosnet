@@ -13,6 +13,7 @@ import {
   CircleDotIcon,
   CopyIcon,
   FolderIcon,
+  FolderInputIcon,
   InfoIcon,
   Loader2Icon,
   LockIcon,
@@ -37,6 +38,7 @@ import { CartaoDrive, PilulaDrive } from "./nuvem/cartao-drive"
 import { TIPOS_NUVEM, iniciarExecucaoNuvem } from "./nuvem/runner"
 import { driveAtual } from "./nuvem/drive"
 import { DialogoLote, FilaAtiva, passosDoLote, useFila } from "./lote"
+import { DialogoMover, type AlvoMover } from "./mover"
 import { StatusJobBadge } from "./status-badge"
 import { TIPO_ROTULO, formatarQuando, haQuanto, resumoContagem, rotuloModo } from "./rotulos"
 import {
@@ -52,6 +54,7 @@ import {
   type Etapa,
   type EstadoEtapa,
   type GrupoProblema,
+  type ItemProblema,
   type Passo,
 } from "./etapas"
 
@@ -197,6 +200,7 @@ export function PainelCliente() {
         onExecutar={executar}
         onSimular={(adm, t) => (fechar(), simular(adm, t))}
         onCopiar={copiarRelatorios}
+        onMudou={() => recarregar("?forcar=1")}
       />
       <ExecutarDialog alvo={alvo} painel={painel} onClose={() => setAlvo(null)} />
       {painel && <DialogoLote passos={lote} painel={painel} aberto={loteAberto} onClose={() => setLoteAberto(false)} onTerminou={() => recarregar("?forcar=1")} />}
@@ -541,6 +545,7 @@ function PainelAdm({
   onExecutar,
   onSimular,
   onCopiar,
+  onMudou,
 }: {
   id: string | null
   aberto: boolean
@@ -549,11 +554,14 @@ function PainelAdm({
   onExecutar: (adm: AdmPainel, c: Pick<Comando, "canal" | "modo">) => void
   onSimular: (adm: AdmPainel, t: TipoExecucao) => void
   onCopiar: (adm: AdmPainel) => void
+  onMudou: () => void
 }) {
   const adm = painel?.administradoras.find((a) => a.id === id) ?? null
   return (
     <Sheet open={aberto && !!adm} onOpenChange={(v) => !v && onClose()}>
-      {adm && painel && <ConteudoAdm adm={adm} painel={painel} onExecutar={(c) => onExecutar(adm, c)} onSimular={(t) => onSimular(adm, t)} onCopiar={() => onCopiar(adm)} />}
+      {adm && painel && (
+        <ConteudoAdm adm={adm} painel={painel} onExecutar={(c) => onExecutar(adm, c)} onSimular={(t) => onSimular(adm, t)} onCopiar={() => onCopiar(adm)} onMudou={onMudou} />
+      )}
     </Sheet>
   )
 }
@@ -564,14 +572,19 @@ function ConteudoAdm({
   onExecutar,
   onSimular,
   onCopiar,
+  onMudou,
 }: {
   adm: AdmPainel
   painel: Painel
   onExecutar: (c: Pick<Comando, "canal" | "modo">) => void
   onSimular: (t: TipoExecucao) => void
   onCopiar: () => void
+  onMudou: () => void
 }) {
   const cor = useTema().adms[adm.id]
+  // "Mover" abre por cima do painel lateral (que continua aberto atrás)
+  const [mover, setMover] = React.useState<AlvoMover | null>(null)
+  const aoMover = (g: GrupoProblema, itens: ItemProblema[]) => setMover({ titulo: g.titulo, itens })
   const etapas = etapasDe(adm, painel)
   const passo = proximoPasso(adm, painel)
   const todos = problemasDe(adm)
@@ -617,7 +630,7 @@ function ConteudoAdm({
           <Bloco titulo={`Para conferir · ${n}`}>
             <div className="grid grid-cols-1 gap-3">
               {grupos.map((g) => (
-                <CaixaProblema key={g.id} g={g} />
+                <CaixaProblema key={g.id} g={g} onMover={(itens) => aoMover(g, itens)} />
               ))}
             </div>
             {temDivergencia && (
@@ -631,7 +644,7 @@ function ConteudoAdm({
         {informativos.length > 0 && (
           <Bloco titulo="Para saber">
             {informativos.map((g) => (
-              <CaixaProblema key={g.id} g={g} />
+              <CaixaProblema key={g.id} g={g} onMover={(itens) => aoMover(g, itens)} />
             ))}
           </Bloco>
         )}
@@ -644,6 +657,7 @@ function ConteudoAdm({
           <MaisInformacoes adm={adm} painel={painel} onSimular={onSimular} onExecutar={onExecutar} />
         </details>
       </div>
+      <DialogoMover alvo={mover} painel={painel} onClose={() => setMover(null)} onMudou={onMudou} />
     </SheetContent>
   )
 }
@@ -740,9 +754,11 @@ const TOM_CAIXA: Record<GrupoProblema["tom"], { borda: string; fundo: string; te
 }
 
 /** Um tipo de problema: o que fazer numa frase e os itens (fundo + porquê), com os arquivos para achar na pasta. */
-function CaixaProblema({ g }: { g: GrupoProblema }) {
+function CaixaProblema({ g, onMover }: { g: GrupoProblema; onMover: (itens: ItemProblema[]) => void }) {
   const [todos, setTodos] = React.useState(false)
   const itens = todos ? g.itens : g.itens.slice(0, VISIVEIS)
+  // "Mover todos" quando há vários e o app já sabe o que fazer com cada um (no PDF repetido a pessoa escolhe qual sai)
+  const moviveis = g.itens.filter((i) => i.mover?.marcados)
   return (
     <section className={cn("overflow-hidden rounded-lg border", TOM_CAIXA[g.tom].borda)}>
       <header className={cn("grid gap-0.5 px-3 py-2.5", TOM_CAIXA[g.tom].fundo)}>
@@ -756,36 +772,50 @@ function CaixaProblema({ g }: { g: GrupoProblema }) {
           )}
           {g.titulo}
           <span className="font-mono text-[11px] opacity-80">{g.itens.length}</span>
+          {moviveis.length > 1 && (
+            <Button size="xs" variant="outline" className="ml-auto bg-background/60" onClick={() => onMover(moviveis)}>
+              <FolderInputIcon data-icon="inline-start" aria-hidden />
+              Mover {moviveis.length}
+            </Button>
+          )}
         </h4>
         <p className="text-xs leading-relaxed text-muted-foreground">{g.dica}</p>
       </header>
       <ul className="divide-y divide-border/60">
         {itens.map((i) => (
-          <li key={i.chave} className="grid gap-0.5 px-3 py-2 text-xs" title={i.completo}>
-            <span className="flex min-w-0 items-baseline gap-2">
-              <span className="truncate text-[13px] text-foreground/90">{i.titulo}</span>
-              {i.cnpj && (
-                <button
-                  type="button"
-                  onClick={() => copiar(cnpjFormatado(i.cnpj!), "CNPJ copiado")}
-                  className="ml-auto shrink-0 font-mono text-[10.5px] text-muted-foreground hover:text-foreground"
-                  title="Copiar CNPJ"
-                >
-                  {cnpjFormatado(i.cnpj)}
-                </button>
+          <li key={i.chave} className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 px-3 py-2 text-xs" title={i.completo}>
+            <span className="grid min-w-0 gap-0.5">
+              <span className="flex min-w-0 items-baseline gap-2">
+                <span className="truncate text-[13px] text-foreground/90">{i.titulo}</span>
+                {i.cnpj && (
+                  <button
+                    type="button"
+                    onClick={() => copiar(cnpjFormatado(i.cnpj!), "CNPJ copiado")}
+                    className="ml-auto shrink-0 font-mono text-[10.5px] text-muted-foreground hover:text-foreground"
+                    title="Copiar CNPJ"
+                  >
+                    {cnpjFormatado(i.cnpj)}
+                  </button>
+                )}
+              </span>
+              {(i.detalhe || i.nota) && (
+                <span className="text-muted-foreground">
+                  {i.detalhe}
+                  {i.nota && <span className="text-aviso"> · {i.nota}</span>}
+                </span>
               )}
+              {i.arquivos.map((a) => (
+                <span key={a} className="truncate font-mono text-[10.5px] text-muted-foreground/80" title={a}>
+                  {a}
+                </span>
+              ))}
             </span>
-            {(i.detalhe || i.nota) && (
-              <span className="text-muted-foreground">
-                {i.detalhe}
-                {i.nota && <span className="text-aviso"> · {i.nota}</span>}
-              </span>
+            {i.mover && (
+              <Button size="xs" variant="ghost" className="text-muted-foreground hover:text-foreground" onClick={() => onMover([i])} title="Mover o PDF para a pasta certa (ou outra)">
+                <FolderInputIcon data-icon="inline-start" aria-hidden />
+                Mover
+              </Button>
             )}
-            {i.arquivos.map((a) => (
-              <span key={a} className="truncate font-mono text-[10.5px] text-muted-foreground/80" title={a}>
-                {a}
-              </span>
-            ))}
           </li>
         ))}
       </ul>

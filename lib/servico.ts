@@ -15,6 +15,7 @@ import { naVercel } from "./rede"
 import { conferenciaPainel, conferidorDoPainel, lerLiberados, situacaoCvm, type ConferenciaPainel, type SituacaoCvm } from "./conferencia"
 import { existe, listar } from "./vfs"
 import { coberturaDe, type CoberturaPainel } from "./cobertura"
+import { pastasDeDestino, type PastaDestino } from "./mover"
 
 export type TipoExecucao = Canal
 
@@ -154,6 +155,8 @@ export type Painel = {
   cvm: SituacaoCvm
   email: { remetente: string; transporte: string; senha: boolean }
   administradoras: AdmPainel[]
+  /** pastas de relatório de todos os clientes: para onde dá para mover um PDF ("Mover para…") */
+  pastas: PastaDestino[]
   emAndamento: JobResumo[]
   historico: JobResumo[]
   geradoEm: string
@@ -240,6 +243,7 @@ async function montarPainelInterno(forcarMonday: boolean): Promise<Painel> {
     cvm: situacaoCvm(),
     email: { remetente: cfg.email.remetente, transporte: cfg.email.transporte, senha: !!sec.raw.SMTP_PASS },
     administradoras,
+    pastas: pastasDeDestino(cfg),
     emAndamento: historico.filter((h) => h.status === "rodando"),
     historico: historico.slice(0, 30),
     geradoEm: new Date().toISOString(),
