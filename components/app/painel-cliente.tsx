@@ -406,6 +406,14 @@ function BotaoPasso({ passo, onExecutar, className }: { passo: Passo; onExecutar
         </Link>
       )
     case "manual":
+      // sem nada para copiar (ex.: senha a trocar): só o aviso, sem botão que não faz nada
+      if (!passo.copiar)
+        return (
+          <span className={cn("inline-flex h-7 min-w-36 items-center justify-center gap-1.5 rounded-md border border-erro/40 px-2.5 text-xs text-erro", className)} title={passo.frase}>
+            <LockIcon className="size-3.5" aria-hidden />
+            {passo.rotulo}
+          </span>
+        )
       return (
         <Button
           size="sm"

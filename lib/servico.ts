@@ -4,7 +4,7 @@ import { administradora, carregarConfig, grupoMonday, pastasMonday, resolverPast
 import { comCacheDeListagem, listagemEmCache, listarPdfs } from "./arquivos"
 import { conferirProtocolos } from "./protocolos"
 import type { ModoFnet } from "./fundosnet/pipeline"
-import { situacaoFundosnet, type SituacaoFnet } from "./fundosnet/consulta"
+import { loginRecusado, situacaoFundosnet, type SituacaoFnet } from "./fundosnet/consulta"
 import { executarMonday, statusMonday, type StatusBoard } from "./monday"
 import { executarInterno, statusInterno, type StatusInternoCliente } from "./interno"
 import { executarPacote, resumoPacote, type ResumoPacote } from "./pacote"
@@ -119,6 +119,8 @@ export type AdmPainel = {
   canais: Canal[]
   /** null = não usa Fundos.NET */
   credencial: boolean | null
+  /** a senha da conta do Fundos.NET foi recusada (o app não tenta de novo até ela mudar) */
+  senhaRecusada: string | null
   /** PDFs aguardando entrega (pastas de origem) */
   aEnviar: PastaInfo[]
   totalAEnviar: number
@@ -201,6 +203,7 @@ async function montarPainelInterno(forcarMonday: boolean): Promise<Painel> {
       nome: a.nome,
       canais: a.canais,
       credencial: a.contaFundosnet ? !!sec.fundosnet[a.contaFundosnet] : null,
+      senhaRecusada: a.contaFundosnet ? (loginRecusado(sec.fundosnet[a.contaFundosnet])?.erro ?? null) : null,
       aEnviar,
       totalAEnviar: aEnviar.reduce((s, p) => s + p.pdfs, 0),
       semCnpj: aEnviar.reduce((s, p) => s + p.semCnpj, 0),

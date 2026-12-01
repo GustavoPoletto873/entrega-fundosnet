@@ -27,13 +27,15 @@ export const dynamic = "force-dynamic"
 
 export async function GET(req: Request) {
   try {
-    return await diagnosticar(new URL(req.url).searchParams.get("chromium") === "1")
+    const q = new URL(req.url).searchParams
+    return await diagnosticar(q.get("chromium") === "1", q.get("testarFnet") === "1")
   } catch (e) {
     return erroJson(e)
   }
 }
 
-async function diagnosticar(testarChromium: boolean) {
+/** `forcarFnet`: testa de novo uma senha do Fundos.NET já recusada (cada teste errado conta para o bloqueio da conta). */
+async function diagnosticar(testarChromium: boolean, forcarFnet = false) {
   const cfg = carregarConfig()
   const sec = loadSecrets()
 
@@ -46,7 +48,7 @@ async function diagnosticar(testarChromium: boolean) {
   for (const [conta, cred] of Object.entries(sec.fundosnet)) {
     fundosnet[conta] = await medir(async () => {
       const c = new ConsultaFnet(cred)
-      await c.testarLogin()
+      await c.testarLogin(forcarFnet)
       // consulta de um CNPJ inexistente: prova que a sessão funciona sem tocar em nenhum fundo
       const lista = await c.entregas("00000000000000", cfg.trimestre.dataReferencia)
       return { consulta: `ok (${lista.length} documentos)` }

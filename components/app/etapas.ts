@@ -94,7 +94,9 @@ export function etapasDe(adm: AdmPainel, painel: Painel): Etapa[] {
     etapas.push(
       r("fundosnet")
         ? { id: "fundosnet", titulo: t, estado: "rodando", resumo: "em andamento…" }
-        : adm.fnet?.erro
+        : adm.senhaRecusada
+          ? { id: "fundosnet", titulo: t, estado: "erro", resumo: "senha do Fundos.NET recusada" }
+          : adm.fnet?.erro
           ? { id: "fundosnet", titulo: t, estado: "erro", resumo: "não deu para conferir o Fundos.NET" }
           : pend > 0
             ? { id: "fundosnet", titulo: t, estado: "acao", resumo: `${plural(pend, "relatório pronto", "relatórios prontos")} para enviar`, comando: { canal: "fundosnet", modo: "enviar", rotulo: "Enviar" } }
@@ -215,6 +217,9 @@ export function proximoPasso(adm: AdmPainel, painel: Painel): Passo {
 
   if (adm.canais.includes("fundosnet")) {
     const pend = enviaveis(adm)
+    // senha recusada: enviar ou organizar falharia (e insistir pode bloquear a conta compartilhada)
+    if (adm.senhaRecusada && (pend > 0 || aOrganizar(adm) > 0))
+      return { tipo: "manual", rotulo: "Senha do Fundos.NET", frase: "A senha do Fundos.NET desta conta foi recusada: atualize-a (o app não tenta de novo para não bloquear a conta)" }
     if (pend > 0) return { tipo: "executar", canal: "fundosnet", modo: "enviar", rotulo: "Enviar à CVM", frase: `${plural(pend, "relatório pronto", "relatórios prontos")} para enviar à CVM` }
     const org = aOrganizar(adm)
     if (org > 0)

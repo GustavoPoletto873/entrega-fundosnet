@@ -3,6 +3,7 @@ import { resolverPasta, type Config } from "../config"
 import { loadSecrets, type Credencial } from "../secrets"
 import { FNET_BASE, SessaoExpirada, acharEntrega, lerResposta, paramsBusca, soDigitos, type Entrega } from "./comum"
 import { emSegundoPlano, rodandoEmSegundoPlano } from "../segundo-plano"
+import { createHash } from "node:crypto"
 
 /**
  * Consulta "Documentos Enviados" por HTTP puro (sem navegador): login com cookie e POST no mesmo endpoint
@@ -45,13 +46,35 @@ class SessaoHttp {
   }
 }
 
+/*
+ * Senha recusada não é tentada de novo: a conta é compartilhada com quem envia à mão, e várias tentativas
+ * erradas seguidas podem bloquear o usuário. A recusa fica guardada pela credencial (hash de usuário+senha):
+ * trocar a senha na configuração libera na hora; o diagnóstico pode forçar um novo teste.
+ */
+const gRec = globalThis as unknown as { __loginFnetRecusado?: Map<string, { quando: number; erro: string }> }
+const recusados = (gRec.__loginFnetRecusado ??= new Map())
+const chaveCredencial = (c: Credencial) => createHash("sha256").update(`${c.user}|${c.pass}`).digest("hex")
+
+/** A credencial já foi recusada pelo Fundos.NET (e por isso não é tentada de novo)? */
+export function loginRecusado(cred: Credencial | undefined): { quando: string; erro: string } | null {
+  const r = cred && recusados.get(chaveCredencial(cred))
+  return r ? { quando: new Date(r.quando).toISOString(), erro: r.erro } : null
+}
+
 export class ConsultaFnet {
   private sessao: SessaoHttp | null = null
   private logado: Promise<void> | null = null
 
   constructor(private cred: Credencial) {}
 
+  mesmaCredencial(c: Credencial) {
+    return c.user === this.cred.user && c.pass === this.cred.pass
+  }
+
   private async login() {
+    const chave = chaveCredencial(this.cred)
+    const anterior = recusados.get(chave)
+    if (anterior) throw new Error(`${anterior.erro} — não tento de novo para não bloquear a conta; atualize a senha`)
     const nova = new SessaoHttp()
     await nova.pedir(`${FNET_BASE}/login`)
     const { urlFinal } = await nova.pedir(`${FNET_BASE}/CaufLoginCaptcha`, {
@@ -59,7 +82,11 @@ export class ConsultaFnet {
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ usuario: soDigitos(this.cred.user), senha: this.cred.pass }).toString(),
     })
-    if (/\/login\b/.test(new URL(urlFinal).pathname)) throw new Error("Login HTTP no Fundos.NET recusado (senha alterada?)")
+    if (/\/login\b/.test(new URL(urlFinal).pathname)) {
+      const erro = "Senha do Fundos.NET recusada (foi alterada?)"
+      recusados.set(chave, { quando: Date.now(), erro })
+      throw new Error(erro)
+    }
     // troca a sessão; consultas em andamento na anterior terminam normalmente
     this.sessao = nova
   }
@@ -72,8 +99,9 @@ export class ConsultaFnet {
     return this.logado
   }
 
-  /** Só testa o login (diagnóstico). */
-  async testarLogin() {
+  /** Só testa o login (diagnóstico). `forcar` tenta de novo mesmo se esta senha já foi recusada. */
+  async testarLogin(forcar = false) {
+    if (forcar) recusados.delete(chaveCredencial(this.cred))
     this.logado = null
     await this.garantirLogin()
   }
@@ -139,10 +167,11 @@ function tipoRe(cfg: Config) {
 }
 
 function cliente(conta: string): ConsultaFnet {
+  const cred = loadSecrets().fundosnet[conta]
+  if (!cred) throw new Error(`Credencial FUNDOSNET_${conta}_* ausente`)
   let c = clientes.get(conta)
-  if (!c) {
-    const cred = loadSecrets().fundosnet[conta]
-    if (!cred) throw new Error(`Credencial FUNDOSNET_${conta}_* ausente`)
+  // senha trocada na configuração: cliente novo (e nova tentativa de login)
+  if (!c || !c.mesmaCredencial(cred)) {
     c = new ConsultaFnet(cred)
     clientes.set(conta, c)
   }

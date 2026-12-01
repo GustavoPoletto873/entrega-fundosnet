@@ -3,6 +3,7 @@ import path from "node:path"
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core"
 import type { Credencial } from "../secrets"
 import { FNET_BASE, SessaoExpirada, acharEntrega, formatarCnpj, lerResposta, paramsBusca, soDigitos, type Entrega } from "./comum"
+import { loginRecusado } from "./consulta"
 
 export { FNET_BASE, formatarCnpj, soDigitos, type Entrega }
 
@@ -84,6 +85,9 @@ export class FundosNetClient {
   async login(cred: Credencial) {
     const { page } = this
     this.cred = cred
+    // senha já recusada na consulta leve: não insiste (a conta é compartilhada e pode ser bloqueada)
+    const recusa = loginRecusado(cred)
+    if (recusa) throw new Error(`${recusa.erro} — atualize a senha antes de enviar`)
     await page.goto(`${FNET_BASE}/login`, { waitUntil: "domcontentloaded" })
     await page.locator("#usuario").pressSequentially(soDigitos(cred.user), { delay: 25 })
     await page.locator("#senha").fill(cred.pass)
